@@ -111,19 +111,33 @@ function shiftOtMin(s: any, sh: any) {
   return m >= Number(s.overtime_min || 0) ? m : 0;
 }
 
+// Asosiy ish: faqat belgilangan ish vaqti oralig'i to'lanadi (erta kelgan yoki kech qolgan vaqt hisoblanmaydi).
+// Qo'shimcha ish: faqat «Qo'shimcha ish» tugmasi bilan boshlangan vaqt.
+function regPaidMs(s: any, sh: any) {
+  const st = new Date(sh.start_at).getTime(), en = sh.end_at ? new Date(sh.end_at).getTime() : Date.now();
+  const ws = schedAt(sh.work_date, s.work_start);
+  let we = schedAt(sh.work_date, s.work_end);
+  if (we <= ws) we += 864e5;
+  return Math.max(0, Math.min(en, we) - Math.max(st, ws));
+}
 function summarize(e: any, s0: any, shifts: any[], sales: any[], adjs: any[]) {
   const s = effS(s0, e);
   const now = Date.now();
-  let ms = 0, otMin = 0;
+  let regMs = 0, otMs = 0, rawMs = 0;
   const byDay = new Map<string, any[]>();
   for (const sh of shifts) {
-    ms += (sh.end_at ? new Date(sh.end_at).getTime() : now) - new Date(sh.start_at).getTime();
-    otMin += shiftOtMin(s, sh);
-    if (!byDay.has(sh.work_date)) byDay.set(sh.work_date, []);
-    byDay.get(sh.work_date)!.push(sh);
+    const dur0 = (sh.end_at ? new Date(sh.end_at).getTime() : now) - new Date(sh.start_at).getTime();
+    rawMs += dur0;
+    if (sh.kind === "overtime") otMs += dur0;
+    else {
+      regMs += regPaidMs(s, sh);
+      if (sh.ot_override_min != null) otMs += Number(sh.ot_override_min) * 60000;
+      if (!byDay.has(sh.work_date)) byDay.set(sh.work_date, []);
+      byDay.get(sh.work_date)!.push(sh);
+    }
   }
-  const dates = [...byDay.keys()].sort();
-  const hours = ms / 3600e3, otHours = Math.min(otMin / 60, hours), regHours = Math.max(0, hours - otHours);
+  const dates = [...new Set([...byDay.keys(), ...shifts.map((x) => x.work_date)])].sort();
+  const regHours = regMs / 3600e3, otHours = otMs / 3600e3, hours = regHours + otHours, rawHours = rawMs / 3600e3;
   const nd = dates.length;
   let base = 0;
   if (e.pay_type === "hourly") base = regHours * Number(e.hourly_rate);
@@ -139,7 +153,7 @@ function summarize(e: any, s0: any, shifts: any[], sales: any[], adjs: any[]) {
   let lateCount = 0, lateMin = 0, earlyCount = 0, streak = 0;
   const streakDates: string[] = [];
   const grace = Number(s.late_grace_min ?? 2), sd = Math.max(1, Number(s.streak_days || 3));
-  for (const d of dates) {
+  for (const d of [...byDay.keys()].sort()) {
     const first = byDay.get(d)!.slice().sort((a, b) => a.start_at.localeCompare(b.start_at))[0];
     const diff = Math.round((new Date(first.start_at).getTime() - schedAt(d, s.work_start)) / 60000);
     if (diff >= grace) {
@@ -174,13 +188,16 @@ function summarize(e: any, s0: any, shifts: any[], sales: any[], adjs: any[]) {
   const fines = adjs.filter((a) => a.kind === "fine").reduce((a, x) => a + Number(x.amount), 0);
   const advances = adjs.filter((a) => a.kind === "advance").reduce((a, x) => a + Number(x.amount), 0);
   const advanceItems = adjs.filter((a) => a.kind === "advance").map((a) => ({ date: a.adj_date, amount: Number(a.amount), reason: a.reason || "Avans" }));
+  const lunchItems = adjs.filter((a) => a.kind === "lunch").map((a) => ({ date: a.adj_date, amount: Number(a.amount), reason: a.reason || "Obed puli (oldindan berildi)" }));
+  const lunchAdv = lunchItems.reduce((a, x) => a + x.amount, 0);
   const lateFines = lateCount * Number(s.late_fine || 0);
   const earlyBonus = earlyCount * Number(s.early_bonus || 0);
   const finesTotal = fineItems.reduce((a, x) => a + x.amount, 0);
   const bonusTotal = salesBonus + bonusItems.reduce((a, x) => a + x.amount, 0);
   const gross = base + overtimePay + lunch + bonusTotal;
-  const total = gross - finesTotal - advances;
+  const total = gross - finesTotal - advances - lunchAdv;
   return {
+    lunchItems, lunchAdv, rawHours,
     hours, regHours, otHours, overtimePay, otRate, days: nd, dates, base, lunch, salesSum, salesBonus, bonus, fines, advances, advanceItems,
     lateFines, lateCount, lateMin, earlyCount, earlyBonus, streakPenalty, streakPct: usedPct, fineItems, bonusItems, finesTotal, bonusTotal, gross, total,
   };
@@ -342,7 +359,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
       cfg: {
         company_name: s.company_name, logo: s.logo, bonus_percent: Number(pct), lunch_allowance: Number(s.lunch_allowance),
         work_start: effS(s, emp).work_start, work_end: effS(s, emp).work_end, own_schedule: !!(emp.work_start || emp.work_end), branch_name: brOf(s, emp)?.name || null, is_manager: emp.role === "manager", require_location: s.require_location, shop_set: effS(s, emp).shop_lat != null,
-        shop_radius: effS(s, emp).shop_radius, late_fine: Number(s.late_fine), work_days_per_month: s.work_days_per_month,
+        shop_radius: effS(s, emp).shop_radius, ot_rate: Number(emp.overtime_rate ?? 0) || Number(s.overtime_rate || 0) || Number(emp.hourly_rate), late_fine: Number(s.late_fine), work_days_per_month: s.work_days_per_month,
       },
       open, today_sum: todaySum, month_sum: monthSum, shifts, sales, adjs,
       today_sale: tSa[0] || null,
@@ -350,8 +367,9 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
   },
   async checkin({ body, s: s0, emp }) {
     const s = effS(s0, emp);
-    const open = await q<any>(db.from("dv_shifts").select("id").eq("employee_id", emp.id).is("end_at", null).limit(1).maybeSingle());
-    if (open) fail("Siz allaqachon ishdasiz");
+    const kind = body.kind === "overtime" ? "overtime" : "regular";
+    const open = await q<any>(db.from("dv_shifts").select("id,kind").eq("employee_id", emp.id).is("end_at", null).limit(1).maybeSingle());
+    if (open && !(kind === "overtime" && open.kind === "regular")) fail(open.kind === "overtime" ? "Siz hozir qo'shimcha ishdasiz" : "Siz allaqachon ishdasiz");
     const lat = Number(body.lat), lng = Number(body.lng);
     const hasLoc = Number.isFinite(lat) && Number.isFinite(lng) && body.lat != null;
     if (s.require_location && !hasLoc) fail("Lokatsiya kerak. Telefoningizda joylashuvga ruxsat bering");
@@ -367,6 +385,17 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
       }
     }
     const now = new Date();
+    if (kind === "overtime") {
+      if (open) await q(db.from("dv_shifts").update({ end_at: now.toISOString() }).eq("id", open.id));
+      const osh = await q<any>(db.from("dv_shifts").insert({
+        employee_id: emp.id, work_date: tdate(now), start_at: now.toISOString(), kind: "overtime",
+        start_lat: hasLoc ? lat : null, start_lng: hasLoc ? lng : null, start_acc: Number(body.acc) || null, start_dist: dist, start_ok: ok, late_min: 0,
+      }).select().single());
+      await log(emp.id, emp.name, "Qo'shimcha ishni boshladi", `${thm(now)}${dist != null ? ` • ${dist} m` : ""}`);
+      const rate = Number(emp.overtime_rate ?? 0) || Number(s.overtime_rate || 0) || Number(emp.hourly_rate);
+      bg(tgMsg(s, `⏱ <b>${esc(emp.name)}</b> qo'shimcha ishni boshladi${s.branch_name ? ` (${esc(s.branch_name)})` : ""}\n🕘 ${thm(now)} • ${fmt(rate)} so'm/soat${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}`));
+      return { shift: osh, dist, ok, late: 0, early: 0, overtime: true };
+    }
     const late = lateMinutes(s, now);
     const sh = await q<any>(db.from("dv_shifts").insert({
       employee_id: emp.id, work_date: tdate(now), start_at: now.toISOString(),
@@ -379,7 +408,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     const isLate = late >= Number(s.late_grace_min ?? 2);
     const earlyMin = Math.round((schedAt(tdate(now), s.work_start) - now.getTime()) / 60000);
     const isEarly = earlyMin >= Number(s.early_min || 5) && Number(s.early_bonus) > 0;
-    const alreadyToday = await q<any[]>(db.from("dv_shifts").select("id").eq("employee_id", emp.id).eq("work_date", tdate(now)));
+    const alreadyToday = await q<any[]>(db.from("dv_shifts").select("id").eq("employee_id", emp.id).eq("work_date", tdate(now)).eq("kind", "regular"));
     const firstToday = alreadyToday.length <= 1;
     bg((async () => {
     await tgMsg(s, `🟢 <b>${esc(emp.name)}</b> ishga keldi${s.branch_name ? `\n🏬 ${esc(s.branch_name)}` : ""}\n🕘 ${thm(now)} • ${dmy(tdate(now))}` +
@@ -408,8 +437,9 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     const today = tdate();
     const { shifts, sales, adjs } = await rangeData(today, today, emp.id);
     const sm = summarize(emp, s, shifts, sales, adjs);
-    await log(emp.id, emp.name, "Ishdan ketdi", `${thm(now)} • ${dur(ms)}`);
-    bg(tgMsg(s, `🔴 <b>${esc(emp.name)}</b> ishdan ketdi${s.branch_name ? ` (${esc(s.branch_name)})` : ""}\n🕘 ${thm(open.start_at)} → ${thm(now)} (${dur(ms)})${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}\n💵 Bugungi ish haqi: <b>${fmt(sm.total)} so'm</b>`));
+    const isOt = open.kind === "overtime";
+    await log(emp.id, emp.name, isOt ? "Qo'shimcha ishni tugatdi" : "Ishdan ketdi", `${thm(now)} • ${dur(ms)}`);
+    bg(tgMsg(s, `🔴 <b>${esc(emp.name)}</b> ${isOt ? "qo'shimcha ishni tugatdi" : "ishdan ketdi"}${s.branch_name ? ` (${esc(s.branch_name)})` : ""}\n🕘 ${thm(open.start_at)} → ${thm(now)} (${dur(ms)})${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}\n💵 Bugungi ish haqi: <b>${fmt(sm.total)} so'm</b>`));
     return { worked_ms: ms, today_sum: sm };
   },
   async save_sale({ body, s, emp }) {
@@ -570,7 +600,7 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
     s = effS(s, se);
     const start = new Date(x.start_at);
     if (isNaN(start.getTime())) fail("Boshlanish vaqti noto'g'ri");
-    const row: any = { start_at: start.toISOString(), end_at: x.end_at ? new Date(x.end_at).toISOString() : null, work_date: tdate(start), note: x.note || null, edited_by_admin: true, late_min: lateMinutes(s, start), ot_override_min: x.ot_override_min === "" || x.ot_override_min == null ? null : Math.max(0, Math.round(Number(x.ot_override_min))) };
+    const row: any = { start_at: start.toISOString(), end_at: x.end_at ? new Date(x.end_at).toISOString() : null, work_date: tdate(start), note: x.note || null, edited_by_admin: true, kind: x.kind === "overtime" ? "overtime" : "regular", late_min: x.kind === "overtime" ? 0 : lateMinutes(s, start), ot_override_min: x.ot_override_min === "" || x.ot_override_min == null ? null : Math.max(0, Math.round(Number(x.ot_override_min))) };
     if (row.end_at && new Date(row.end_at) <= start) fail("Tugash vaqti boshlanishdan keyin bo'lsin");
     if (x.id) await q(db.from("dv_shifts").update(row).eq("id", x.id));
     else await q(db.from("dv_shifts").insert({ ...row, employee_id: x.employee_id }));
@@ -589,8 +619,8 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
     const row = { employee_id: a.employee_id, kind: a.kind, amount: Math.round(Number(a.amount)), reason: a.reason || null, adj_date: a.adj_date || tdate() };
     if (a.id) await q(db.from("dv_adjustments").update(row).eq("id", a.id));
     else await q(db.from("dv_adjustments").insert(row));
-    const label = { bonus: "Bonus", fine: "Jarima", advance: "Avans" }[a.kind as string] || a.kind;
-    if (!a.id) await notify(a.employee_id, a.kind === "bonus" ? "bonus" : "fine", a.kind === "bonus" ? "🎁 Sizga bonus yozildi" : a.kind === "fine" ? "🔻 Sizga jarima yozildi" : "💸 Avans berildi", `${fmt(row.amount)} so'm${row.reason ? " — Asos: " + row.reason : ""}`);
+    const label = { bonus: "Bonus", fine: "Jarima", advance: "Avans", lunch: "Obed puli" }[a.kind as string] || a.kind;
+    if (!a.id) await notify(a.employee_id, a.kind === "bonus" ? "bonus" : "fine", a.kind === "bonus" ? "🎁 Sizga bonus yozildi" : a.kind === "fine" ? "🔻 Sizga jarima yozildi" : a.kind === "lunch" ? "🍽 Obed puli berildi (oy oxirida hisobdan chiqariladi)" : "💸 Avans berildi", `${fmt(row.amount)} so'm${row.reason ? " — Asos: " + row.reason : ""}`);
     await log(a.employee_id, "Rahbar", `${label} ${a.id ? "tahrirlandi" : "berildi"}`, `${fmt(row.amount)} so'm${row.reason ? " — " + row.reason : ""}`);
     return { ok: true };
   },
@@ -977,7 +1007,7 @@ function localAdmin(s: any, D: any, msg: string) {
   }
   if (has("qo'shimcha", "ortiqcha", "overtime")) return `**Qo'shimcha ish soati — ${ymUz(D.ym)}:**\n${P.map((x: any) => `• ${x.e.name} — ${hrs(x.sm.otHours)}, ${sm2(x.sm.overtimePay)}`).join("\n")}`;
   if (has("oylik", "ish haqi", "maosh", "fond", "to'la", "pul", "qancha")) {
-    return `**Ish haqi — ${ymUz(D.ym)} (hozirgacha):**\n${P.map((x: any) => `• ${x.e.name}: asosiy ${sm2(x.sm.base + x.sm.lunch)} + qo'sh. ${sm2(x.sm.overtimePay)} + bonus ${sm2(x.sm.bonusTotal)} − jarima ${sm2(x.sm.finesTotal)} − avans ${sm2(x.sm.advances)} = **${sm2(x.sm.total)}**`).join("\n")}\n\nJami fond: **${sm2(P.reduce((a: number, x: any) => a + x.sm.total, 0))}**`;
+    return `**Ish haqi — ${ymUz(D.ym)} (hozirgacha):**\n${P.map((x: any) => `• ${x.e.name}: asosiy ${sm2(x.sm.base + x.sm.lunch)} + qo'sh. ${sm2(x.sm.overtimePay)} + bonus ${sm2(x.sm.bonusTotal)} − jarima ${sm2(x.sm.finesTotal)} − avans ${sm2(x.sm.advances)}${x.sm.lunchAdv ? ` − obed ${sm2(x.sm.lunchAdv)}` : ""} = **${sm2(x.sm.total)}**`).join("\n")}\n\nJami fond: **${sm2(P.reduce((a: number, x: any) => a + x.sm.total, 0))}**`;
   }
   if (has("vazifa", "topshiriq")) {
     const T = D.tasks, name = (id: string) => P.find((x: any) => x.e.id === id)?.e.name || "";
@@ -1008,7 +1038,7 @@ function localEmp(s: any, D: any, msg: string) {
   if (has("ish vaqt", "soat nechada", "qachon kel")) return `Ish vaqtingiz: **${D.es.work_start}–${D.es.work_end}**.`;
   if (has("qo'shimcha", "ortiqcha")) return `Bu oy qo'shimcha ish: ${hrs(sm.otHours)} — ${sm2(sm.overtimePay)}${sm.otRate ? ` (${sm2(sm.otRate)}/soat)` : ""}.`;
   if (has("bugun")) return D.tsh.length ? `Bugun: ${D.tsh.map((x: any) => `${thm(x.start_at)}–${x.end_at ? thm(x.end_at) : "hozir ishdasiz"}`).join(", ")}\nIshlagan: ${hrs(D.tsm.hours)}, savdo: ${sm2(D.tsm.salesSum)}, hisoblangan: **${sm2(D.tsm.total)}**` : "Bugun hali «Ishga keldim» bosmagansiz.";
-  if (has("oylik", "ish haqi", "maosh", "qancha", "pul", "hisob")) return `**Ish haqingiz — ${ymUz(monthRange().ym)} (hozirgacha):**\n• Ishlagan: ${sm.days} kun, ${hrs(sm.hours)}\n• Asosiy haq: ${sm2(sm.base)}${sm.lunch ? ` + obed ${sm2(sm.lunch)}` : ""}\n• Qo'shimcha soat: ${sm2(sm.overtimePay)}\n• Bonuslar: +${sm2(sm.bonusTotal)}\n• Jarimalar: −${sm2(sm.finesTotal)}${sm.advances ? `\n• Avans: −${sm2(sm.advances)}` : ""}\n• **Qo'lga tegadi: ${sm2(sm.total)}**`;
+  if (has("oylik", "ish haqi", "maosh", "qancha", "pul", "hisob")) return `**Ish haqingiz — ${ymUz(monthRange().ym)} (hozirgacha):**\n• Ishlagan: ${sm.days} kun, ${hrs(sm.hours)}\n• Asosiy haq: ${sm2(sm.base)}${sm.lunch ? ` + obed ${sm2(sm.lunch)}` : ""}\n• Qo'shimcha soat: ${sm2(sm.overtimePay)}\n• Bonuslar: +${sm2(sm.bonusTotal)}\n• Jarimalar: −${sm2(sm.finesTotal)}${sm.advances ? `\n• Avans: −${sm2(sm.advances)}` : ""}${sm.lunchAdv ? `\n• Obed puli (oldindan olingan): −${sm2(sm.lunchAdv)}` : ""}\n• **Qo'lga tegadi: ${sm2(sm.total)}**`;
   const ins = empInsights(s, D);
   return `**Siz haqingizda tahlil:**\n${ins.map((i: any) => "• " + i.t).join("\n")}\n\nMendan so'rashingiz mumkin: «oyligim qancha», «jarimalarim», «bonuslarim», «kechikishlarim», «vazifalarim», «bugun», «qoidalar», «qanday qilib ko'proq bonus olaman», «rasm qanday qo'yaman».`;
 }
@@ -1023,7 +1053,7 @@ function compactSum(sm: any) {
     ishlagan_kunlar: sm.days, kunlar: sm.dates, jami_soat: +sm.hours.toFixed(2), asosiy_soat: +sm.regHours.toFixed(2), qoshimcha_soat: +sm.otHours.toFixed(2),
     asosiy_haq: Math.round(sm.base), qoshimcha_haq: Math.round(sm.overtimePay), obed: Math.round(sm.lunch), savdo: Math.round(sm.salesSum), savdo_bonusi: Math.round(sm.salesBonus),
     erta_kelish: sm.earlyCount, kechikish_soni: sm.lateCount, kechikish_daqiqa: sm.lateMin, jami_bonus: Math.round(sm.bonusTotal), jami_jarima: Math.round(sm.finesTotal),
-    avans: Math.round(sm.advances), jarimalar: sm.fineItems.map((f: any) => `${f.date}: ${fmt(f.amount)} — ${f.reason}`),
+    avans: Math.round(sm.advances), obed_puli_oldindan: Math.round(sm.lunchAdv || 0), jarimalar: sm.fineItems.map((f: any) => `${f.date}: ${fmt(f.amount)} — ${f.reason}`),
     bonuslar: sm.bonusItems.map((f: any) => `${f.date}: ${fmt(f.amount)} — ${f.reason}`), yalpi: Math.round(sm.gross), qolga_tegadi: Math.round(sm.total),
   };
 }
