@@ -239,7 +239,7 @@ lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2
 // ---------- core ----------
 // Tezlik: server baza bilan bir mintaqada ishlaydi, oldindan tekshiruv (preflight) so'rovi yo'q, o'qish natijalari 20 soniya keshlanadi
 const API_URL=API+'?forceFunctionRegion=ap-northeast-2';
-const READ=new Set(['info','me','dashboard','employees','employee_stats','report','tasks','discipline','get_settings','activity','ai_history','ai_memory']);
+const READ=new Set(['insights','info','me','dashboard','employees','employee_stats','report','tasks','discipline','get_settings','activity','ai_history','ai_memory']);
 const CACHE=new Map();
 async function api(action,p={},quiet){
   const key=action+'|'+JSON.stringify(p);
@@ -400,6 +400,7 @@ const Emp={month:null,
     <div class="card kpi tilt"><div class="ic">📅</div><div class="lbl">Bu oy ishlagan</div><div class="val">${ms.days} kun</div><div class="xs mut">${hrs(ms.hours)}</div></div>
     <div class="card kpi tilt"><div class="ic">💵</div><div class="lbl">Oylik hisob</div><div class="val green" data-count="${ms.total}">0</div><div class="xs mut">${rateTxt}</div></div>
    </div>
+   ${insightsBox('emp_ins')}
    <div class="card"><div class="sec-t"><h3>So‘nggi 7 kun</h3><span class="xs mut">soat / savdo</span></div><div class="chartbox"><canvas id="c7"></canvas></div></div>
    ${!d.today_sale?`<button class="btn wh full" data-go="sales">${I.bag.replace('<svg','<svg width="18" height="18"')} Bugungi savdoni kiritish</button>`:''}
   </div>`;
@@ -573,6 +574,7 @@ const Admin={
     <div class="card kpi tilt"><div class="ic">🛍</div><div class="lbl">Bugungi savdo</div><div class="val" data-count="${tSales}">0</div></div>
     <div class="card kpi tilt"><div class="ic">💵</div><div class="lbl">Oylik ish haqi fondi</div><div class="val green" data-count="${mPay}">0</div><div class="xs mut">Savdo: ${fmt(mSales)}</div></div>
    </div>
+   ${insightsBox('adm_ins')}
    <div class="card"><div class="sec-t"><h3>So‘nggi 14 kun</h3><div class="row"><span class="tag in">■ Savdo</span><span class="tag">— Soat</span></div></div><div class="chartbox" style="height:250px"><canvas id="c14"></canvas></div></div>
    <div class="g2" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
     <div class="card"><div class="sec-t"><h3>Bugun — jonli holat</h3><span class="xs mut">${dmy(d.today)}</span></div><div class="list">
@@ -895,7 +897,7 @@ function premiumIcons(scope=document){
   $$('.ic',scope).forEach(el=>{if(el.dataset.pi)return;const t=el.textContent.trim();const m=EMO[t];if(m){el.dataset.pi=1;el.className='ic pic '+m[1];el.removeAttribute('style');el.innerHTML=(I[m[0]]||I.spark)}});
   $$('h3,h2,.lbl,b,.tag',scope).forEach(el=>{if(el.dataset.pi)return;const f=el.firstChild;if(!f||f.nodeType!==3)return;const txt=f.textContent;const k=Object.keys(EMO).find(e=>txt.trimStart().startsWith(e));if(!k)return;el.dataset.pi=1;const m=EMO[k];f.textContent=txt.trimStart().slice(k.length).replace(/^\s+/,'');el.insertAdjacentHTML('afterbegin',`<span class="pi ${m[1]} xs-i">${I[m[0]]}</span>`)});
 }
-new MutationObserver(()=>{clearTimeout(window._pit);window._pit=setTimeout(()=>premiumIcons(),30)}).observe(document.body,{childList:true,subtree:true});
+new MutationObserver(()=>{clearTimeout(window._pit);window._pit=setTimeout(()=>{premiumIcons();['emp_ins','adm_ins'].forEach(id=>{const b=document.getElementById(id);if(b&&!b.dataset.f){b.dataset.f=1;fillInsights(id)}})},30)}).observe(document.body,{childList:true,subtree:true});
 
 const css2=document.createElement('style');css2.textContent=`
 .pi{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:13px;padding:9px;flex:none;position:relative;vertical-align:middle;
@@ -1001,19 +1003,26 @@ function rulesCards(r){return `<div class="rule-grid">
  <div class="rule">${ico('target','g','sm')}<div><b>Savdo bonusi</b><span>Kunlik savdodan ${r.bonus_percent}%</span></div></div>
 </div>`}
 
+// ---------- AI avtomatik tahlil kartasi ----------
+const LV={good:'g',info:'w',warn:'a',bad:'r'};
+function insightsBox(id){return `<div class="card glow" id="${id}"><div class="sec-t"><h3 class="h3i">${ico('ai','g','sm')}AI tahlili</h3><span class="xs mut">avtomatik</span></div><div class="ins-list" style="margin-top:10px"><div class="typing" style="padding:10px"><span></span><span></span><span></span></div></div></div>`}
+async function fillInsights(id){const box=document.getElementById(id);if(!box)return;try{const list=await api('insights',{},true);const l=box.querySelector('.ins-list');if(!l)return;
+ l.innerHTML=list.length?list.map(i=>`<div class="row" style="gap:12px;align-items:flex-start;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.05)">${ico(i.ic,LV[i.lv]||'w','sm')}<div class="sm" style="line-height:1.55;padding-top:5px">${esc(i.t)}</div></div>`).join(''):'<div class="empty">Hammasi joyida 👌</div>'}catch(e){box.querySelector('.ins-list').innerHTML='<div class="xs mut">Tahlilni yuklab bo‘lmadi</div>'}}
+
 // ---------- AI chat (umumiy) ----------
 function mdLite(t){return esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^#+\s*(.+)$/gm,'<b>$1</b>').replace(/^[-•]\s/gm,'• ')}
 async function aiView(v,role,aiOn){
-  const qps=role==='admin'?['Bugungi holat qanday?','Kim ko‘p kechikyapti?','Bu oy kim eng ko‘p savdo qildi?','Oylik ish haqi fondi qancha?','Bajarilmagan vazifalar','Shubhali davomat bormi?','Xodimlarni rag‘batlantirish bo‘yicha tavsiya']
-   :['Bu oy qancha ish haqi olaman?','Jarimalarim asosi nima?','Vazifalarim qanday?','Qanday qilib ko‘proq bonus olaman?','Nizomni qisqacha tushuntir'];
+  const qps=role==='admin'?['Umumiy tahlil','Bugungi holat qanday?','Kim ko‘p kechikyapti?','Savdo reytingi','Oylik ish haqi fondi qancha?','Jarimalar asoslari bilan','Vazifalar holati','Shubhali davomat bormi?','Qo‘shimcha soatlar','Intizom holati']
+   :['Mening tahlilim','Bu oy qancha ish haqi olaman?','Bugun qancha ishladim?','Jarimalarim asosi nima?','Bonuslarim','Kechikishlarim','Vazifalarim qanday?','Qanday qilib ko‘proq bonus olaman?','Qoidalarni tushuntir'];
   v.innerHTML=`<div class="stack fadein"><div class="card glow">
    <div style="text-align:center;margin-bottom:6px"><div class="ai-orb">${I.ai}</div><h3 class="h" style="font-size:16px">AI maslahatchi</h3><div class="xs mut">${role==='admin'?'Ilovadagi barcha ma’lumotlarni biladi':'Sizning ma’lumotlaringizni biladi'}</div></div>
-   ${aiOn?'':`<div class="help" style="margin:10px 0">AI hali ulanmagan. ${role==='admin'?'<b>Sozlamalar → AI maslahatchi</b> bo‘limida kalitni kiriting.':'Rahbar AI ni ulashi kerak.'}</div>`}
+   ${aiOn?'':`<div class="xs mut" style="text-align:center;margin:6px 0 10px">Ichki tahlil rejimi — ilova ma’lumotlaridan javob beradi${role==='admin'?'. Erkin suhbat uchun <b>Sozlamalar → AI maslahatchi</b>da Claude kalitini ulashingiz mumkin':''}</div>`}
    <div class="chat" id="chat"></div>
    <div class="qp">${qps.map(q=>`<button data-qp="${esc(q)}">${esc(q)}</button>`).join('')}</div>
    <div class="chatbar"><textarea class="inp" id="aiq" rows="1" placeholder="Savolingizni yozing..."></textarea><button class="btn pri" id="aisend" style="width:54px">${I.send}</button></div>
    <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn sm" id="aiclr">Suhbatni tozalash</button></div>
-  </div>${role==='admin'?'<div id="aimem"></div>':''}</div>`;
+  </div>${insightsBox('ai_ins')}${role==='admin'?'<div id="aimem"></div>':''}</div>`;
+  fillInsights('ai_ins');
   const chat=$('#chat');
   const add=(r,t)=>{chat.insertAdjacentHTML('beforeend',`<div class="msg ${r==='user'?'u':'a'}">${r==='user'?esc(t):mdLite(t)}</div>`);chat.scrollTop=chat.scrollHeight};
   try{const h=await api('ai_history',{},true);if(!h.length)add('assistant',role==='admin'?'Assalomu alaykum! Men ilovadagi barcha ma’lumotlarni kuzatib turaman. Xodimlar, davomat, savdo, jarima, vazifalar — istalgan savolni bering.':'Assalomu alaykum! Ish haqingiz, bonus va jarimalaringiz, vazifalaringiz yoki kompaniya nizomi haqida so‘rang.');h.forEach(m=>add(m.role,m.content))}catch(e){}

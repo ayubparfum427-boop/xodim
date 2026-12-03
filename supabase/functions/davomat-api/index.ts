@@ -446,6 +446,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
   async ai_chat({ body, s, emp }) { return await aiChat(s, "employee", emp, String(body.message || "")); },
   async ai_history({ emp }) { return await aiHistory(emp.id); },
   async ai_clear({ emp }) { await db.from("dv_ai_messages").delete().eq("owner", emp.id); return { ok: true }; },
+  async insights({ s, emp }) { return empInsights(effS(s, emp), await empData(s, emp)); },
   async set_photo({ body, emp }) {
     const ph = body.photo ? String(body.photo) : null;
     if (ph && (!ph.startsWith("data:image/") || ph.length > 200000)) fail("Rasm noto'g'ri yoki juda katta");
@@ -669,6 +670,7 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
     return { ok: true };
   },
   // ---- AI
+  async insights({ s }) { return adminInsights(s, await adminData(s)); },
   async ai_chat({ body, s }) { return await aiChat(s, "admin", null, String(body.message || "")); },
   async ai_history() { return await aiHistory("admin"); },
   async ai_clear() { await db.from("dv_ai_messages").delete().eq("owner", "admin"); return { ok: true }; },
@@ -745,6 +747,177 @@ function rulesOut(s: any) {
   };
 }
 
+
+// ================= ICHKI AI: mustaqil tahlil va savol-javob (API kalitsiz ham ishlaydi) =================
+const nowMin = () => { const d = new Date(Date.now() + TZ); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+const toMin = (hm: string) => { const [h, m] = (hm || "00:00").split(":").map(Number); return h * 60 + m; };
+const sm2 = (n: number) => `${fmt(n)} so'm`;
+const hrs = (h: number) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} soat ${m % 60} daq`; };
+const low = (t: string) => t.toLowerCase().replace(/[ʻʼ’`‘]/g, "'");
+
+async function adminData(s: any) {
+  const mr = monthRange(), today = tdate();
+  const [emps, rd, tasks, disc] = await Promise.all([
+    q<any[]>(db.from("dv_employees").select("*").eq("active", true).order("name")),
+    rangeData(mr.from, mr.to),
+    q<any[]>(db.from("dv_tasks").select("*").order("created_at", { ascending: false }).limit(300)),
+    q<any[]>(db.from("dv_discipline").select("*").neq("status", "cancelled")),
+  ]);
+  const per = emps.map((e) => {
+    const sh = rd.shifts.filter((x) => x.employee_id === e.id), sa = rd.sales.filter((x) => x.employee_id === e.id), ad = rd.adjs.filter((x) => x.employee_id === e.id);
+    const tsh = sh.filter((x) => x.work_date === today);
+    return { e, es: effS(s, e), sm: summarize(e, s, sh, sa, ad), tsh, tsm: summarize(e, s, tsh, sa.filter((x) => x.sale_date === today), ad.filter((x) => x.adj_date === today)), todaySale: sa.find((x) => x.sale_date === today), tasks: tasks.filter((t) => t.employee_id === e.id), disc: disc.filter((d) => d.employee_id === e.id) };
+  });
+  return { today, ym: mr.ym, per, tasks, disc, daysPassed: Number(today.slice(8, 10)) };
+}
+async function empData(s: any, emp: any) {
+  const mr = monthRange(), today = tdate();
+  const [rd, tasks, disc] = await Promise.all([
+    rangeData(mr.from, mr.to, emp.id),
+    q<any[]>(db.from("dv_tasks").select("*").eq("employee_id", emp.id).order("created_at", { ascending: false }).limit(100)),
+    q<any[]>(db.from("dv_discipline").select("*").eq("employee_id", emp.id).neq("status", "cancelled")),
+  ]);
+  const tsh = rd.shifts.filter((x) => x.work_date === today);
+  // joriy ketma-ket kechikish seriyasi
+  const sm = summarize(emp, s, rd.shifts, rd.sales, rd.adjs);
+  const es = effS(s, emp);
+  let streak = 0;
+  for (const d of [...sm.dates].reverse()) {
+    const first = rd.shifts.filter((x) => x.work_date === d).sort((a, b) => a.start_at.localeCompare(b.start_at))[0];
+    const diff = Math.round((new Date(first.start_at).getTime() - schedAt(d, es.work_start)) / 60000);
+    if (diff >= Number(s.late_grace_min ?? 2)) streak++; else break;
+  }
+  return { today, e: emp, es, sm, tsh, tsm: summarize(emp, s, tsh, rd.sales.filter((x) => x.sale_date === today), rd.adjs.filter((x) => x.adj_date === today)), todaySale: rd.sales.find((x) => x.sale_date === today), tasks, disc, streak };
+}
+
+function adminInsights(s: any, D: any) {
+  const out: any[] = [];
+  const nm = nowMin();
+  const P = D.per;
+  const absent = P.filter((p: any) => !p.tsh.length && nm > toMin(p.es.work_start) + 15);
+  const inNow = P.filter((p: any) => p.tsh.some((x: any) => !x.end_at));
+  const lateToday = P.filter((p: any) => p.tsm.lateCount > 0);
+  const sus = P.filter((p: any) => p.tsh.some((x: any) => x.start_ok === false));
+  const forgot = P.filter((p: any) => p.tsh.some((x: any) => !x.end_at) && nm > toMin(p.es.work_end) + 60);
+  out.push({ lv: "info", ic: "ucheck", t: `Hozir ishda: ${inNow.length}/${P.length}${inNow.length ? " — " + inNow.map((p: any) => p.e.name).join(", ") : ""}` });
+  if (absent.length) out.push({ lv: "warn", ic: "ux", t: `Bugun hali kelmagan: ${absent.map((p: any) => `${p.e.name} (${p.es.work_start} da boshlanishi kerak edi)`).join(", ")}` });
+  if (lateToday.length) out.push({ lv: "warn", ic: "clock", t: `Bugun kechikkanlar: ${lateToday.map((p: any) => `${p.e.name} — ${p.tsm.lateMin} daq`).join(", ")}` });
+  if (sus.length) out.push({ lv: "bad", ic: "alert", t: `Shubhali davomat (do'kondan uzoqda «keldim» bosgan): ${sus.map((p: any) => `${p.e.name} — ${fmt(p.tsh.find((x: any) => x.start_ok === false).start_dist)} m`).join(", ")}` });
+  if (forgot.length) out.push({ lv: "warn", ic: "timer", t: `Ish vaqti tugagan, lekin «ketdim» bosilmagan: ${forgot.map((p: any) => p.e.name).join(", ")} — unutgan bo'lishi mumkin` });
+  const noSale = P.filter((p: any) => p.tsh.length && !p.todaySale && nm > toMin(p.es.work_end) - 60);
+  if (noSale.length) out.push({ lv: "info", ic: "bag", t: `Bugungi savdosini kiritmaganlar: ${noSale.map((p: any) => p.e.name).join(", ")}` });
+  const nearRep = P.filter((p: any) => p.sm.lateCount >= Math.max(1, Number(s.reprimand_late_count) - 1) && !p.disc.some((d: any) => d.kind === "reprimand" && d.month === D.ym));
+  if (nearRep.length) out.push({ lv: "warn", ic: "shield", t: `Xayfsan chegarasiga yaqin: ${nearRep.map((p: any) => `${p.e.name} (${p.sm.lateCount}/${s.reprimand_late_count} kechikish)`).join(", ")}` });
+  const term = D.disc.filter((d: any) => d.kind === "termination" && d.status === "pending");
+  if (term.length) out.push({ lv: "bad", ic: "ban", t: `Shartnomani bekor qilish bo'yicha qaroringiz kutilmoqda: ${term.length} ta — «Intizom» bo'limiga kiring` });
+  const overdue = D.tasks.filter((t: any) => t.status !== "done" && t.due_at && new Date(t.due_at) < new Date());
+  if (overdue.length) out.push({ lv: "bad", ic: "task", t: `Muddati o'tgan vazifalar: ${overdue.length} ta — ${overdue.slice(0, 4).map((t: any) => `«${t.title}» (${P.find((p: any) => p.e.id === t.employee_id)?.e.name || ""})`).join(", ")}` });
+  const unacc = D.tasks.filter((t: any) => t.status === "new" && Date.now() - new Date(t.created_at).getTime() > 12 * 3600e3);
+  if (unacc.length) out.push({ lv: "warn", ic: "task", t: `12 soatdan beri tasdiqlanmagan vazifalar: ${unacc.length} ta` });
+  const mSales = P.reduce((a: number, p: any) => a + p.sm.salesSum, 0), tSales = P.reduce((a: number, p: any) => a + p.tsm.salesSum, 0);
+  const avg = D.daysPassed > 1 ? (mSales - tSales) / (D.daysPassed - 1) : 0;
+  if (avg > 0 && tSales > 0) out.push({ lv: tSales >= avg ? "good" : "info", ic: "chart", t: `Bugungi savdo ${sm2(tSales)} — oy o'rtachasidan ${tSales >= avg ? Math.round((tSales / avg - 1) * 100) + "% yuqori 📈" : Math.round((1 - tSales / avg) * 100) + "% past"}` });
+  const best = [...P].sort((a: any, b: any) => b.sm.salesSum - a.sm.salesSum)[0];
+  if (best && best.sm.salesSum > 0) out.push({ lv: "good", ic: "trophy", t: `Oyning eng yaxshi sotuvchisi: ${best.e.name} — ${sm2(best.sm.salesSum)}` });
+  const punctual = P.filter((p: any) => p.sm.days >= 3 && p.sm.lateCount === 0);
+  if (punctual.length) out.push({ lv: "good", ic: "star", t: `Bu oy bir marta ham kechikmaganlar: ${punctual.map((p: any) => p.e.name).join(", ")} — rag'batlantirishni o'ylab ko'ring` });
+  out.push({ lv: "info", ic: "cash", t: `Oylik ish haqi fondi (hozirgacha): ${sm2(P.reduce((a: number, p: any) => a + p.sm.total, 0))}, jami jarimalar: ${sm2(P.reduce((a: number, p: any) => a + p.sm.finesTotal, 0))}` });
+  return out;
+}
+function empInsights(s: any, D: any) {
+  const out: any[] = [];
+  const nm = nowMin(), e = D.e, sm = D.sm;
+  const open = D.tsh.some((x: any) => !x.end_at);
+  if (!D.tsh.length) out.push({ lv: nm > toMin(D.es.work_start) ? "warn" : "info", ic: "clock", t: nm > toMin(D.es.work_start) ? `Ish ${D.es.work_start} da boshlangan, siz hali «Ishga keldim» bosmadingiz` : `Ish ${D.es.work_start} da boshlanadi. ${s.early_min} daqiqa erta kelsangiz ${sm2(Number(s.early_bonus))} bonus olasiz 🌟` });
+  else out.push({ lv: "good", ic: "cash", t: `Bugun ${hrs(D.tsm.hours)} ishladingiz, hisoblangan: ${sm2(D.tsm.total)}` });
+  if (open && !D.todaySale && nm > toMin(D.es.work_end) - 90) out.push({ lv: "info", ic: "bag", t: "Bugungi savdo jamini kiritishni unutmang — bonus shundan hisoblanadi" });
+  if (open && nm > toMin(D.es.work_end) + 30) out.push({ lv: "warn", ic: "timer", t: `Ish vaqtingiz ${D.es.work_end} da tugagan — ketayotganda «Ishni tugatdim» bosing` });
+  if (D.streak >= Number(s.streak_days) - 1 && D.streak > 0) out.push({ lv: "bad", ic: "alert", t: `Diqqat: ketma-ket ${D.streak} kun kechikdingiz. Yana kechiksangiz oylikning ${s.streak_percent}% jarima solinadi!` });
+  const left = Number(s.reprimand_late_count) - sm.lateCount;
+  if (sm.lateCount > 0 && left > 0 && left <= 2) out.push({ lv: "warn", ic: "shield", t: `Bu oy ${sm.lateCount} marta kechikdingiz. Yana ${left} marta kechiksangiz — xayfsan` });
+  if (D.disc.some((d: any) => d.kind === "reprimand" && d.status === "active")) out.push({ lv: "bad", ic: "shield", t: "Sizda faol xayfsan bor. Takrorlanishi mehnat shartnomasi bekor qilinishiga olib kelishi mumkin" });
+  const newT = D.tasks.filter((t: any) => t.status === "new"), over = D.tasks.filter((t: any) => t.status !== "done" && t.due_at && new Date(t.due_at) < new Date());
+  if (newT.length) out.push({ lv: "warn", ic: "task", t: `Tasdiqlanmagan ${newT.length} ta vazifa bor — «Vazifa» bo'limida tasdiqlang` });
+  if (over.length) out.push({ lv: "bad", ic: "task", t: `Muddati o'tgan vazifalar: ${over.map((t: any) => "«" + t.title + "»").join(", ")}` });
+  if (sm.earlyCount) out.push({ lv: "good", ic: "star", t: `Bu oy ${sm.earlyCount} marta erta keldingiz — ${sm2(sm.earlyCount * Number(s.early_bonus))} bonus 👏` });
+  if (sm.days) {
+    const perDay = sm.total / sm.days;
+    out.push({ lv: "info", ic: "chart", t: `Bu oy hozirgacha qo'lingizga tegadi: ${sm2(sm.total)} (${sm.days} kun, kuniga o'rtacha ${sm2(perDay)})` });
+  }
+  return out;
+}
+
+const fineLine = (f: any) => `• ${dmy(f.date)} — ${sm2(f.amount)}: ${f.reason}`;
+function findEmp(D: any, m: string) {
+  return D.per.find((p: any) => p.e.name.toLowerCase().split(/\s+/).some((w: string) => w.length > 2 && m.includes(w)));
+}
+function empCard(p: any, s: any) {
+  const sm = p.sm;
+  return `**${p.e.name}** — ${ymUz(monthRange().ym)}\n• Ish vaqti: ${p.es.work_start}–${p.es.work_end}\n• Ishlagan: ${sm.days} kun, ${hrs(sm.hours)} (qo'shimcha: ${hrs(sm.otHours)})\n• Savdo: ${sm2(sm.salesSum)}, savdo bonusi: ${sm2(sm.salesBonus)}\n• Kechikish: ${sm.lateCount} marta (${sm.lateMin} daq), erta kelish: ${sm.earlyCount}\n• Bonuslar: ${sm2(sm.bonusTotal)}, jarimalar: ${sm2(sm.finesTotal)}, avans: ${sm2(sm.advances)}\n• Qo'lga tegadi: **${sm2(sm.total)}**\n• Bugun: ${p.tsh.length ? p.tsh.map((x: any) => `${thm(x.start_at)}–${x.end_at ? thm(x.end_at) : "hozir ishda"}`).join(", ") : "kelmagan"}`;
+}
+function localAdmin(s: any, D: any, msg: string) {
+  const m = low(msg), P = D.per;
+  const has = (...w: string[]) => w.some((x) => m.includes(x));
+  const p = findEmp(D, m);
+  if (p && !has("hamma", "barcha")) return empCard(p, s) + (p.sm.fineItems.length && has("jarima") ? "\n\nJarimalar:\n" + p.sm.fineItems.map(fineLine).join("\n") : "");
+  if (has("kechik")) {
+    const r = [...P].filter((x: any) => x.sm.lateCount).sort((a: any, b: any) => b.sm.lateCount - a.sm.lateCount);
+    return r.length ? `**Bu oy kechikishlar:**\n${r.map((x: any, i: number) => `${i + 1}. ${x.e.name} — ${x.sm.lateCount} marta, jami ${x.sm.lateMin} daqiqa, jarima ${sm2(x.sm.finesTotal)}`).join("\n")}\n\nXayfsan chegarasi: oyiga ${s.reprimand_late_count} marta.` : "Bu oy hech kim kechikmagan 👏";
+  }
+  if (has("shubha", "soxta", "lokats", "uzoq", "joyla")) {
+    const r = P.flatMap((x: any) => x.tsh.filter((y: any) => y.start_ok === false).map((y: any) => `• ${x.e.name} — bugun ${thm(y.start_at)}, do'kondan ${fmt(y.start_dist)} m`));
+    return r.length ? `**Shubhali davomat (bugun):**\n${r.join("\n")}\n\nBatafsil va oldingi kunlar — «Hisobotlar → Kelib-ketish jurnali».` : "Bugun shubhali davomat yo'q — hamma do'kon hududida «keldim» bosgan (yoki do'kon lokatsiyasi hali belgilanmagan).";
+  }
+  if (has("savdo", "sotuv", "sotdi", "tushum")) {
+    const r = [...P].sort((a: any, b: any) => b.sm.salesSum - a.sm.salesSum);
+    return `**Savdo — ${ymUz(D.ym)}:**\n${r.map((x: any, i: number) => `${i + 1}. ${x.e.name} — ${sm2(x.sm.salesSum)} (bugun ${sm2(x.tsm.salesSum)})`).join("\n")}\n\nJami oy: **${sm2(r.reduce((a: number, x: any) => a + x.sm.salesSum, 0))}**, bugun: ${sm2(r.reduce((a: number, x: any) => a + x.tsm.salesSum, 0))}`;
+  }
+  if (has("jarima")) {
+    const r = P.filter((x: any) => x.sm.fineItems.length);
+    return r.length ? `**Jarimalar — ${ymUz(D.ym)}:**\n${r.map((x: any) => `\n${x.e.name} — jami ${sm2(x.sm.finesTotal)}\n${x.sm.fineItems.map(fineLine).join("\n")}`).join("\n")}` : "Bu oy jarima yo'q.";
+  }
+  if (has("bonus", "rag'bat")) {
+    const r = [...P].sort((a: any, b: any) => b.sm.bonusTotal - a.sm.bonusTotal);
+    return `**Bonuslar — ${ymUz(D.ym)}:**\n${r.map((x: any) => `• ${x.e.name} — ${sm2(x.sm.bonusTotal)} (savdo ${sm2(x.sm.salesBonus)}, erta kelish ${x.sm.earlyCount} marta)`).join("\n")}`;
+  }
+  if (has("qo'shimcha", "ortiqcha", "overtime")) return `**Qo'shimcha ish soati — ${ymUz(D.ym)}:**\n${P.map((x: any) => `• ${x.e.name} — ${hrs(x.sm.otHours)}, ${sm2(x.sm.overtimePay)}`).join("\n")}`;
+  if (has("oylik", "ish haqi", "maosh", "fond", "to'la", "pul", "qancha")) {
+    return `**Ish haqi — ${ymUz(D.ym)} (hozirgacha):**\n${P.map((x: any) => `• ${x.e.name}: asosiy ${sm2(x.sm.base + x.sm.lunch)} + qo'sh. ${sm2(x.sm.overtimePay)} + bonus ${sm2(x.sm.bonusTotal)} − jarima ${sm2(x.sm.finesTotal)} − avans ${sm2(x.sm.advances)} = **${sm2(x.sm.total)}**`).join("\n")}\n\nJami fond: **${sm2(P.reduce((a: number, x: any) => a + x.sm.total, 0))}**`;
+  }
+  if (has("vazifa", "topshiriq")) {
+    const T = D.tasks, name = (id: string) => P.find((x: any) => x.e.id === id)?.e.name || "";
+    const open = T.filter((t: any) => t.status !== "done");
+    return `**Vazifalar:** jami ${T.length}, tasdiqlanmagan ${T.filter((t: any) => t.status === "new").length}, bajarilmoqda ${T.filter((t: any) => t.status === "accepted").length}, bajarilgan ${T.filter((t: any) => t.status === "done").length}\n${open.slice(0, 10).map((t: any) => `• «${t.title}» — ${name(t.employee_id)} [${t.status === "new" ? "tasdiqlanmagan" : "bajarilmoqda"}]${t.due_at ? `, muddat ${dmy(tdate(new Date(t.due_at)))}${new Date(t.due_at) < new Date() ? " ⚠️ o'tgan" : ""}` : ""}`).join("\n")}`;
+  }
+  if (has("xayfsan", "intizom", "shartnoma")) {
+    const r = D.disc;
+    return r.length ? `**Intizom:**\n${r.map((d: any) => `• ${P.find((x: any) => x.e.id === d.employee_id)?.e.name || ""} — ${d.kind === "reprimand" ? "xayfsan" : "shartnomani bekor qilish"} (${d.status}): ${d.reason}`).join("\n")}` : "Faol xayfsan yoki shartnoma bekor qilish holati yo'q 👏";
+  }
+  if (has("kelma", "yo'q", "kim ish", "bugun", "hozir", "holat")) {
+    return `**Bugungi holat (${dmy(D.today)}):**\n${P.map((x: any) => `• ${x.e.name}: ${x.tsh.length ? x.tsh.map((y: any) => `${thm(y.start_at)}–${y.end_at ? thm(y.end_at) : "ishda"}`).join(", ") + (x.tsm.lateCount ? ` ⏰ ${x.tsm.lateMin} daq kech` : "") + (x.tsh.some((y: any) => y.start_ok === false) ? " ⚠️ joyidan uzoqda" : "") + `, savdo ${sm2(x.tsm.salesSum)}` : "❌ kelmagan"}`).join("\n")}`;
+  }
+  const ins = adminInsights(s, D);
+  return `**Avtomatik tahlil:**\n${ins.map((i: any) => "• " + i.t).join("\n")}\n\nMendan so'rashingiz mumkin: «bugungi holat», «kim kechikyapti», «savdo», «oylik fond», «jarimalar», «bonuslar», «qo'shimcha soat», «vazifalar», «shubhali davomat», «intizom» yoki xodim ismi (masalan, «${P[0]?.e.name || "Ali"} haqida»).`;
+}
+function localEmp(s: any, D: any, msg: string) {
+  const m = low(msg), sm = D.sm, has = (...w: string[]) => w.some((x) => m.includes(x));
+  if (has("rasm")) return "Profil rasmini qo'yish: pastdagi **Sozlama** bo'limiga kiring → «Rasmimni qo'yish» tugmasini bosing → telefoningizdan rasm tanlang.";
+  if (has("pin", "parol")) return "PIN kodni o'zgartirish: **Sozlama** → «PIN kodni o'zgartirish» → hozirgi PIN va yangi PIN ni kiriting → Saqlash.";
+  if (has("savdo kirit", "savdoni qanday", "savdo qayer")) return `Savdo kiritish: **Savdo** bo'limi → bugungi savdo jamini yozing → Saqlash. Bonus avtomatik ${Number(D.e.bonus_percent ?? s.bonus_percent)}% hisoblanadi. Kun davomida o'zgartirsangiz bo'ladi.`;
+  if (has("jarima")) return sm.fineItems.length ? `**Jarimalaringiz — ${ymUz(monthRange().ym)}:** jami ${sm2(sm.finesTotal)}\n${sm.fineItems.map(fineLine).join("\n")}` : "Bu oy sizda jarima yo'q 👏";
+  if (has("kechik")) return `Bu oy ${sm.lateCount} marta kechikdingiz (jami ${sm.lateMin} daqiqa).${D.streak ? ` Hozir ketma-ket ${D.streak} kun.` : ""}\nQoidalar: ${s.late_grace_min}+ daqiqa kechikish — ${sm2(Number(s.late_fine))}; ketma-ket ${s.streak_days} kun — oylikning ${s.streak_percent}%; oyiga ${s.reprimand_late_count} marta — xayfsan.\nIsh vaqtingiz: ${D.es.work_start}–${D.es.work_end}.`;
+  if (has("ko'proq bonus", "qanday qilib", "maslahat", "tavsiya")) return `**Ko'proq daromad uchun:**\n• ${s.early_min} daqiqa erta keling — har safar ${sm2(Number(s.early_bonus))} bonus\n• Savdoni oshiring — har 1 000 000 so'm savdodan ${sm2(10000 * Number(D.e.bonus_percent ?? s.bonus_percent))} bonus\n• Kechikmang — har kechikish ${sm2(Number(s.late_fine))} jarima\n• Ish vaqtidan tashqari ishlasangiz qo'shimcha soat haqi olasiz\n• Vazifalarni o'z vaqtida bajaring — rahbar bonus berishi mumkin`;
+  if (has("bonus")) return `**Bonuslaringiz — ${ymUz(monthRange().ym)}:** jami ${sm2(sm.bonusTotal)}\n• Savdo bonusi: ${sm2(sm.salesBonus)} (${sm2(sm.salesSum)} savdodan)\n${sm.bonusItems.map((b: any) => `• ${dmy(b.date)} — ${sm2(b.amount)}: ${b.reason}`).join("\n")}`;
+  if (has("vazifa", "topshiriq")) return D.tasks.length ? `**Vazifalaringiz:**\n${D.tasks.slice(0, 10).map((t: any) => `• «${t.title}» — ${t.status === "new" ? "tasdiqlanmagan ⚠️" : t.status === "accepted" ? "bajarilmoqda" : "bajarildi ✅"}${t.due_at ? `, muddat ${dmy(tdate(new Date(t.due_at)))}` : ""}`).join("\n")}` : "Hozircha vazifangiz yo'q.";
+  if (has("nizom", "qoida")) return `**Asosiy qoidalar:**\n• Ish vaqtingiz: ${D.es.work_start}–${D.es.work_end}\n• ${s.late_grace_min}+ daqiqa kechikish — ${sm2(Number(s.late_fine))} jarima\n• Ketma-ket ${s.streak_days} kun kechikish — oylikning ${s.streak_percent}% (oyiga ${s.max_penalty_percent}% gacha)\n• Oyiga ${s.reprimand_late_count} marta kechikish — xayfsan; ${s.termination_after} xayfsan — shartnoma bekor qilinishi mumkin\n• ${s.early_min} daqiqa erta kelish — ${sm2(Number(s.early_bonus))} bonus\n• Savdo bonusi: ${Number(D.e.bonus_percent ?? s.bonus_percent)}%\nTo'liq matn — «Nizom» bo'limida.`;
+  if (has("ish vaqt", "soat nechada", "qachon kel")) return `Ish vaqtingiz: **${D.es.work_start}–${D.es.work_end}**.`;
+  if (has("qo'shimcha", "ortiqcha")) return `Bu oy qo'shimcha ish: ${hrs(sm.otHours)} — ${sm2(sm.overtimePay)}${sm.otRate ? ` (${sm2(sm.otRate)}/soat)` : ""}.`;
+  if (has("bugun")) return D.tsh.length ? `Bugun: ${D.tsh.map((x: any) => `${thm(x.start_at)}–${x.end_at ? thm(x.end_at) : "hozir ishdasiz"}`).join(", ")}\nIshlagan: ${hrs(D.tsm.hours)}, savdo: ${sm2(D.tsm.salesSum)}, hisoblangan: **${sm2(D.tsm.total)}**` : "Bugun hali «Ishga keldim» bosmagansiz.";
+  if (has("oylik", "ish haqi", "maosh", "qancha", "pul", "hisob")) return `**Ish haqingiz — ${ymUz(monthRange().ym)} (hozirgacha):**\n• Ishlagan: ${sm.days} kun, ${hrs(sm.hours)}\n• Asosiy haq: ${sm2(sm.base)}${sm.lunch ? ` + obed ${sm2(sm.lunch)}` : ""}\n• Qo'shimcha soat: ${sm2(sm.overtimePay)}\n• Bonuslar: +${sm2(sm.bonusTotal)}\n• Jarimalar: −${sm2(sm.finesTotal)}${sm.advances ? `\n• Avans: −${sm2(sm.advances)}` : ""}\n• **Qo'lga tegadi: ${sm2(sm.total)}**`;
+  const ins = empInsights(s, D);
+  return `**Siz haqingizda tahlil:**\n${ins.map((i: any) => "• " + i.t).join("\n")}\n\nMendan so'rashingiz mumkin: «oyligim qancha», «jarimalarim», «bonuslarim», «kechikishlarim», «vazifalarim», «bugun», «qoidalar», «qanday qilib ko'proq bonus olaman», «rasm qanday qo'yaman».`;
+}
+
 // ---------- AI maslahatchi ----------
 async function aiHistory(owner: string) {
   const r = await q<any[]>(db.from("dv_ai_messages").select("role,content,created_at").eq("owner", owner).order("id", { ascending: false }).limit(40));
@@ -797,10 +970,14 @@ async function aiContext(s: any, role: string, emp: any) {
   return base;
 }
 async function aiChat(s: any, role: string, emp: any, message: string) {
-  if (!s.ai_key) fail("AI maslahatchi hali ulanmagan. Rahbar «Sozlamalar → AI maslahatchi» bo'limida kalitni kiritsin");
   message = message.trim().slice(0, 3000);
   if (!message) fail("Savol yozing");
   const owner = role === "admin" ? "admin" : emp.id;
+  if (!s.ai_key) {
+    const reply = role === "admin" ? localAdmin(s, await adminData(s), message) : localEmp(effS(s, emp), await empData(s, emp), message);
+    await db.from("dv_ai_messages").insert([{ owner, role: "user", content: message }, { owner, role: "assistant", content: reply }]);
+    return { reply, local: true };
+  }
   const [ctx, mem, hist] = await Promise.all([
     aiContext(s, role, emp),
     q<any[]>(role === "admin"
