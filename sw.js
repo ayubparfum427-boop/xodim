@@ -1,4 +1,4 @@
-const C='davomat-v5';
+const C='davomat-v6';
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(['/','/manifest.json','/icon-192.png'])))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 // Tez ochilish: avval keshdan ko'rsatadi, fonda yangisini yuklab oladi

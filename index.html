@@ -687,7 +687,7 @@ const Admin={
    </div>
    <div class="card"><div class="sec-t"><h3>Kunlik dinamika</h3></div><div class="chartbox"><canvas id="cst"></canvas></div></div>
    <div class="g2" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
-    <div class="card"><div class="sec-t"><h3>Ish haqi hisobi</h3></div>${paySummaryRows(s)}</div>
+    <div class="card"><div class="sec-t"><h3>Ish haqi hisobi</h3></div>${paySummaryRows(s,e)}</div>
     <div class="card"><div class="sec-t"><h3>Harakatlar jurnali</h3><span class="xs mut">kirish/chiqish, o‘zgartirishlar</span></div><div class="feed" style="max-height:420px;overflow-y:auto">${this.feed(d.activity)}</div></div>
    </div>
    <div class="card"><div class="sec-t"><h3>Kelib-ketishlar</h3><button class="btn sm" id="addsh">${I.plus} Qo‘lda qo‘shish</button></div><div class="tbl"><table><thead><tr><th>Sana</th><th>Keldi</th><th>Ketdi</th><th>Soat</th><th>Lokatsiya</th><th></th></tr></thead><tbody>
@@ -969,29 +969,48 @@ const css2=document.createElement('style');css2.textContent=`
 // ---------- 7 bandli oylik hisobot ----------
 const KIND={late:'Kechikish',streak:'Ketma-ket kechikish',manual:'Rahbar qarori',early:'Erta kelish'};
 function itemsHTML(list,sign,cls){return list.length?`<div class="items">${list.map(x=>`<div class="r"><div><b style="font-size:12px">${dmy(x.date)}</b> • <span class="why">${esc(x.reason)}</span></div><b class="${cls}" style="white-space:nowrap">${sign}${fmt(x.amount)}</b></div>`).join('')}</div>`:''}
-function paySummaryRows(s){
+function paySummaryRows(s,emp){
   if(!s.fineItems)return '';
-  const otherBonus=s.bonusItems.reduce((a,x)=>a+x.amount,0);
-  return `<div class="rep">
-  <div class="rep-sec">${ico('timer','w')}<div class="grow"><div class="n">1 • ISH SOATI</div><div class="kv"><span>${hrs(s.regHours)} ishladi</span><b>${som(s.base)}</b></div>${s.lunch?`<div class="xs mut" style="margin-top:4px">+ obed puli: ${som(s.lunch)}</div>`:''}</div></div>
-  <div class="rep-sec">${ico('bag')}<div class="grow"><div class="n">2 • SAVDO VA SAVDO BONUSI</div><div class="kv"><span>Savdo: <b style="font-size:13px">${som(s.salesSum)}</b></span><b class="green">+${som(s.salesBonus)}</b></div></div></div>
-  <div class="rep-sec">${ico('gift')}<div class="grow"><div class="n">3 • JAMG'ARILGAN BONUSLAR</div><div class="kv"><span>Savdo bonusi + erta kelish (${s.earlyCount}) + rahbar bonuslari</span><b class="green">+${som(s.bonusTotal)}</b></div>${itemsHTML(s.bonusItems,'+','green')}</div></div>
-  <div class="rep-sec">${ico('down','r')}<div class="grow"><div class="n">4 • JARIMALAR (ASOS BILAN)</div><div class="kv"><span>${s.lateCount} marta kechikish${s.streakPct?`, ketma-ket uchun ${s.streakPct}%`:''}</span><b class="red">−${som(s.finesTotal)}</b></div>${itemsHTML(s.fineItems,'−','red')||'<div class="xs mut" style="margin-top:6px">Jarima yo‘q 👏</div>'}</div></div>
-  <div class="rep-sec">${ico('days','w')}<div class="grow"><div class="n">5 • ISHLAGAN KUNLAR</div><div class="kv"><span>Jami</span><b>${s.days} kun</b></div><div class="chips">${(s.dates||[]).map(d=>`<span>${d.slice(8)}.${d.slice(5,7)}</span>`).join('')}</div></div></div>
-  <div class="rep-sec">${ico('plusclock')}<div class="grow"><div class="n">6 • QO'SHIMCHA ISH SOATI</div><div class="kv"><span>${hrs(s.otHours)}${s.otRate?` × ${som(s.otRate)}/soat`:''}</span><b class="green">+${som(s.overtimePay)}</b></div></div></div>
-  <div class="rep-sec">${ico('cash')}<div class="grow"><div class="n">7 • JAMI HISOB</div>
-   <div class="total-box">
-    <div class="kv"><span>Asosiy haq</span><b>${som(s.base)}</b></div>
-    ${s.lunch?`<div class="kv"><span>Obed puli</span><b>${som(s.lunch)}</b></div>`:''}
-    <div class="kv"><span>Qo'shimcha soat haqi</span><b>${som(s.overtimePay)}</b></div>
-    <div class="kv"><span>Bonuslar</span><b class="green">+${som(s.bonusTotal)}</b></div>
-    <div class="kv" style="border-top:1px dashed var(--line);margin-top:4px;padding-top:8px"><span>Yalpi hisoblangan</span><b>${som(s.gross)}</b></div>
-    <div class="kv"><span>Jarimalar (yuqoridagi asoslar bo'yicha)</span><b class="red">−${som(s.finesTotal)}</b></div>
-    ${s.advances?`<div class="kv"><span>Avans olingan</span><b class="amb">−${som(s.advances)}</b></div>`:''}
-    <div class="kv" style="border-top:1px solid rgba(52,211,153,.35);margin-top:6px;padding-top:10px;align-items:center"><span><b>Qo'lga tegadi</b></span><span class="net">${som(s.total)}</span></div>
-   </div></div></div>
+  emp=emp||S.data?.emp||null;
+  const hourly=emp?emp.pay_type==='hourly':true;
+  const rate=hourly?(emp?Number(emp.hourly_rate):(s.regHours?s.base/s.regHours:0)):0;
+  const pct=s.salesSum?Math.round(s.salesBonus/s.salesSum*1000)/10:(emp?.bonus_percent??S.data?.cfg?.bonus_percent??7);
+  const early=s.bonusItems.filter(b=>b.kind==='early'),manual=s.bonusItems.filter(b=>b.kind==='manual');
+  const earlySum=early.reduce((a,b)=>a+b.amount,0),manualSum=manual.reduce((a,b)=>a+b.amount,0);
+  const main=s.base+s.overtimePay+s.salesBonus, extra=earlySum+manualSum+s.lunch, minus=s.finesTotal+s.advances;
+  const L=(label,calc,val,cls='')=>`<div class="pl"><div><div>${label}</div>${calc?`<div class="xs mut">${calc}</div>`:''}</div><b class="${cls}">${val}</b></div>`;
+  return `<div class="pay">
+   <div class="pbox main"><div class="ph">${ico('cash','g','sm')}<span>ASOSIY ISH HAQI</span></div>
+    ${hourly?L('Ish soati',`${hrs(s.regHours)} × ${som(rate)}`,som(s.base)):L('Ish haqi',`${s.days} kun`,som(s.base))}
+    ${L('Qo‘shimcha ish soati',`${hrs(s.otHours)} × ${som(s.otRate||0)}`,som(s.overtimePay))}
+    ${L('Savdodan',`${som(s.salesSum)} × ${pct}%`,som(s.salesBonus))}
+    <div class="pt"><span>Asosiy jami</span><b>${som(main)}</b></div></div>
+   <div class="pbox add"><div class="ph">${ico('gift','g','sm')}<span>QO‘SHIMCHA</span></div>
+    ${L('Erta kelish bonusi',early.length?`${early.length} marta`:'bu oy yo‘q',som(earlySum),'green')}
+    ${manual.map(b=>L('Bonus',`${dmy(b.date)} • ${esc(b.reason)}`,'+'+som(b.amount),'green')).join('')}
+    ${s.lunch?L('Obed puli',`${s.days} kun`,som(s.lunch),'green'):''}
+    <div class="pt"><span>Qo‘shimcha jami</span><b class="green">+${som(extra)}</b></div></div>
+   ${minus?`<div class="pbox minus"><div class="ph">${ico('down','r','sm')}<span>USHLAB QOLINADI</span></div>
+    ${s.fineItems.map(f=>L('Jarima',`${dmy(f.date)} • ${esc(f.reason)}`,'−'+som(f.amount),'red')).join('')}
+    ${s.advanceItems?.map(a=>L('Avans',`${dmy(a.date)} • ${esc(a.reason)}`,'−'+som(a.amount),'amb')).join('')||''}
+    <div class="pt"><span>Jami ushlanadi</span><b class="red">−${som(minus)}</b></div></div>`:''}
+   <div class="pnet"><div><div class="xs mut">${som(main)} + ${som(extra)}${minus?' − '+som(minus):''}</div><div style="font-weight:800;margin-top:2px">Qo‘lga tegadi</div></div><span class="net">${som(s.total)}</span></div>
+   <div class="xs mut" style="margin-top:10px">Ishlagan kunlar: <b style="color:var(--w)">${s.days}</b>${s.dates?.length?' — '+s.dates.map(d=>d.slice(8)+'.'+d.slice(5,7)).join(', '):''}</div>
   </div>`;
 }
+const css3=document.createElement('style');css3.textContent=`
+.pay{display:flex;flex-direction:column;gap:12px;margin-top:10px}
+.pbox{border-radius:18px;padding:14px 16px;border:1px solid var(--line);background:rgba(0,0,0,.22)}
+.pbox.main{border-color:rgba(52,211,153,.4);background:linear-gradient(150deg,rgba(52,211,153,.12),rgba(0,0,0,.2))}
+.pbox.minus{border-color:rgba(244,63,94,.3);background:rgba(244,63,94,.05)}
+.ph{display:flex;align-items:center;gap:10px;font-family:Unbounded;font-size:12px;letter-spacing:.04em;margin-bottom:6px}
+.pl{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:14px}
+.pl b{white-space:nowrap;font-size:14px}
+.pt{display:flex;justify-content:space-between;padding-top:10px;font-weight:800;font-size:14px}
+.pnet{display:flex;justify-content:space-between;align-items:center;gap:10px;border-radius:18px;padding:16px;background:linear-gradient(135deg,var(--g2),var(--g3));color:#02140d}
+.pnet .xs{color:rgba(2,20,13,.7)!important}
+.pnet .net{font-family:Unbounded;font-size:22px;font-weight:800;white-space:nowrap}
+`;document.head.appendChild(css3);
 function rulesCards(r){return `<div class="rule-grid">
  <div class="rule">${ico('clock','w','sm')}<div><b>Ish vaqti</b><span>${r.work_start} – ${r.work_end}</span></div></div>
  <div class="rule">${ico('alert','a','sm')}<div><b>Kechikish</b><span>${r.late_grace_min} daqiqa va undan ko'p kechiksa — ${som(r.late_fine)} jarima</span></div></div>
