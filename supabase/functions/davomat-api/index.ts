@@ -230,6 +230,20 @@ function payBlock(sm: any, e: any, s: any) {
   return t;
 }
 
+
+// hisobot tagidagi izoh: qadam-baqadam hisob
+function izoh(sm: any) {
+  const main = sm.base + sm.overtimePay + sm.salesBonus;
+  const parts = [sm.base, sm.overtimePay, sm.salesBonus].filter((x) => Math.round(x) > 0).map(fmt);
+  const bonus = sm.bonusTotal - sm.salesBonus + sm.lunch;
+  const minus = sm.finesTotal + sm.advances + (sm.lunchAdv || 0);
+  let t = `\n\n📝 <b>Izoh:</b>\n• ${parts.length > 1 ? parts.join(" + ") + " = " : ""}${fmt(main)} (asosiy ish haqi)`;
+  let cur = main;
+  if (Math.round(bonus)) { t += `\n• ${fmt(cur)} + ${fmt(bonus)} = ${fmt(cur + bonus)}`; cur += bonus; }
+  if (Math.round(minus)) { t += `\n• ${fmt(cur)} − ${fmt(minus)} = ${fmt(cur - minus)}`; cur -= minus; }
+  return t + ` so'm qo'lga tegadi`;
+}
+
 async function notify(employee_id: string, kind: string, title: string, body = "", ref_id: string | null = null) {
   await db.from("dv_notifications").insert({ employee_id, kind, title, body, ref_id });
 }
@@ -310,7 +324,7 @@ async function buildDailyReport(s: any, date: string) {
     text += `👤 <b>${esc(e.name)}</b>${bn ? ` • ${esc(bn)}` : ""}${loc}\n🕘 ${thm(first.start_at)} → ${out} (${dur(sm.hours * 3600e3)})` +
       (first.late_min > 0 ? `\n⏰ ${first.late_min} daq kechikdi` : "") +
       `\n🛍 Savdo: ${fmt(sm.salesSum)} so'm\n` + payBlock(sm, e, s) +
-      `\n💵 Qo'lga tegadi: <b>${fmt(sm.total)} so'm</b>\n\n`;
+      `\n💵 Qo'lga tegadi: <b>${fmt(sm.total)} so'm</b>` + izoh(sm) + `\n\n`;
   }
   text += `━━━━━━━━━━━━\n👥 Kelganlar: ${came}/${emps.length}\n🛍 Jami savdo: <b>${fmt(tSales)} so'm</b>\n💵 Jami ish haqi: <b>${fmt(tPay)} so'm</b>`;
   return text;
@@ -464,7 +478,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     const sm = summarize(emp, s, shifts, sales, adjs);
     const isOt = open.kind === "overtime";
     await log(emp.id, emp.name, isOt ? "Qo'shimcha ishni tugatdi" : "Ishdan ketdi", `${thm(now)} • ${dur(ms)}`);
-    bg(tgMsg(s, `🔴 <b>${esc(emp.name)}</b> ${isOt ? "qo'shimcha ishni tugatdi" : "ishdan ketdi"}${s.branch_name ? ` (${esc(s.branch_name)})` : ""}\n🕘 ${thm(open.start_at)} → ${thm(now)} (${dur(ms)})${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}\n🛍 Savdo: ${fmt(sm.salesSum)} so'm\n${payBlock(sm, emp, s)}\n💵 Bugun qo'lga tegadi: <b>${fmt(sm.total)} so'm</b>`));
+    bg(tgMsg(s, `🔴 <b>${esc(emp.name)}</b> ${isOt ? "qo'shimcha ishni tugatdi" : "ishdan ketdi"}${s.branch_name ? ` (${esc(s.branch_name)})` : ""}\n🕘 ${thm(open.start_at)} → ${thm(now)} (${dur(ms)})${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}\n🛍 Savdo: ${fmt(sm.salesSum)} so'm\n${payBlock(sm, emp, s)}\n💵 Bugun qo'lga tegadi: <b>${fmt(sm.total)} so'm</b>${izoh(sm)}`));
     return { worked_ms: ms, today_sum: sm };
   },
   async save_sale({ body, s, emp }) {
@@ -485,7 +499,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     let text = `📝 <b>${esc(emp.name)}</b> — kunlik hisobot\n📅 ${dmy(today)}\n\n`;
     text += first ? `🕘 ${thm(first.start_at)} → ${lastS.end_at ? thm(lastS.end_at) : "hali ishda"}\n⏱ Ishlagan: ${dur(sm.hours * 3600e3)}\n` : "🕘 Bugun ishga kelish belgilanmagan\n";
     text += `🛍 Savdo: <b>${fmt(sm.salesSum)} so'm</b>\n` + payBlock(sm, emp, s) + "\n";
-    text += `💵 Bugun qo'lga tegadi: <b>${fmt(sm.total)} so'm</b>`;
+    text += `💵 Bugun qo'lga tegadi: <b>${fmt(sm.total)} so'm</b>` + izoh(sm);
     if (body.comment) text += `\n\n💬 ${esc(String(body.comment).slice(0, 800))}`;
     const r = await tgMsg(s, text);
     await log(emp.id, emp.name, "Kunlik hisobot yubordi", r.ok ? "Telegram ✓" : "Yuborilmadi");

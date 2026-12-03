@@ -1024,6 +1024,7 @@ function paySummaryRows(s,emp){
     ${s.lunchItems?.map(a=>L('Obed puli (oldindan olingan)',`${dmy(a.date)} • ${esc(a.reason)}`,'−'+som(a.amount),'amb')).join('')||''}
     <div class="pt"><span>Jami ushlanadi</span><b class="red">−${som(minus)}</b></div></div>`:''}
    <div class="pnet"><div><div class="xs mut">${som(main)} + ${som(extra)}${minus?' − '+som(minus):''}</div><div style="font-weight:800;margin-top:2px">Qo‘lga tegadi</div></div><span class="net">${som(s.total)}</span></div>
+   <div class="pbox" style="margin-top:10px"><div class="ph">📝 <span>IZOH</span></div><div class="sm" style="line-height:1.8">${(()=>{const parts=[s.base,s.overtimePay,s.salesBonus].filter(x=>Math.round(x)>0).map(x=>fmt(x));let cur=main,t=`• ${parts.length>1?parts.join(' + ')+' = ':''}${fmt(main)} (asosiy ish haqi)`;if(Math.round(extra)){t+=`<br>• ${fmt(cur)} + ${fmt(extra)} = ${fmt(cur+extra)}`;cur+=extra}if(Math.round(minus)){t+=`<br>• ${fmt(cur)} − ${fmt(minus)} = ${fmt(cur-minus)}`;cur-=minus}return t+' so‘m qo‘lga tegadi'})()}</div></div>
    <div class="xs mut" style="margin-top:10px">Ishlagan kunlar: <b style="color:var(--w)">${s.days}</b>${s.dates?.length?' — '+s.dates.map(d=>d.slice(8)+'.'+d.slice(5,7)).join(', '):''}</div>
   </div>`;
 }
