@@ -8,6 +8,7 @@ const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Max-Age": "86400",
 };
 const TZ = 5 * 3600e3; // Asia/Tashkent UTC+5
 
@@ -45,8 +46,14 @@ async function settings() {
   return await q(db.from("dv_settings").select("*").eq("id", 1).single());
 }
 
+// javobni kutmasdan fonda bajariladigan ishlar (Telegram, jurnal)
+declare const EdgeRuntime: any;
+function bg(p: Promise<unknown>) {
+  const safe = p.catch((e) => console.error(e));
+  try { EdgeRuntime.waitUntil(safe); } catch { /* lokal */ }
+}
 async function log(employee_id: string | null, actor: string, action: string, details = "") {
-  await db.from("dv_activity").insert({ employee_id, actor, action, details });
+  bg(Promise.resolve(db.from("dv_activity").insert({ employee_id, actor, action, details })));
 }
 
 async function tg(s: any, method: string, body: Record<string, unknown>) {
@@ -297,19 +304,19 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
   async me({ s, emp, body }) {
     const today = tdate();
     const mr = monthRange(body.month);
-    const { shifts, sales, adjs } = await rangeData(mr.from, mr.to, emp.id);
-    const open = await q<any>(db.from("dv_shifts").select("*").eq("employee_id", emp.id).is("end_at", null).order("start_at", { ascending: false }).limit(1).maybeSingle());
+    const [{ shifts, sales, adjs }, open, tasks, notifs, disc] = await Promise.all([
+      rangeData(mr.from, mr.to, emp.id),
+      q<any>(db.from("dv_shifts").select("*").eq("employee_id", emp.id).is("end_at", null).order("start_at", { ascending: false }).limit(1).maybeSingle()),
+      q<any[]>(db.from("dv_tasks").select("*").eq("employee_id", emp.id).order("created_at", { ascending: false }).limit(100)),
+      q<any[]>(db.from("dv_notifications").select("*").eq("employee_id", emp.id).order("created_at", { ascending: false }).limit(50)),
+      q<any[]>(db.from("dv_discipline").select("*").eq("employee_id", emp.id).neq("status", "cancelled").order("created_at", { ascending: false })),
+    ]);
     const tSh = shifts.filter((x) => x.work_date === today);
     const tSa = sales.filter((x) => x.sale_date === today);
     const tAd = adjs.filter((x) => x.adj_date === today);
     const todaySum = summarize(emp, s, tSh, tSa, tAd);
     const monthSum = summarize(emp, s, shifts, sales, adjs);
     const pct = emp.bonus_percent ?? s.bonus_percent;
-    const [tasks, notifs, disc] = await Promise.all([
-      q<any[]>(db.from("dv_tasks").select("*").eq("employee_id", emp.id).order("created_at", { ascending: false }).limit(100)),
-      q<any[]>(db.from("dv_notifications").select("*").eq("employee_id", emp.id).order("created_at", { ascending: false }).limit(50)),
-      q<any[]>(db.from("dv_discipline").select("*").eq("employee_id", emp.id).neq("status", "cancelled").order("created_at", { ascending: false })),
-    ]);
     return {
       tasks, notifs, disc, unread: notifs.filter((n) => !n.read).length, rules_text: s.rules_text, ai_on: !!s.ai_key,
       rules: rulesOut(effS(s, emp)),
@@ -357,6 +364,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     const isEarly = earlyMin >= Number(s.early_min || 5) && Number(s.early_bonus) > 0;
     const alreadyToday = await q<any[]>(db.from("dv_shifts").select("id").eq("employee_id", emp.id).eq("work_date", tdate(now)));
     const firstToday = alreadyToday.length <= 1;
+    bg((async () => {
     await tgMsg(s, `🟢 <b>${esc(emp.name)}</b> ishga keldi\n🕘 ${thm(now)} • ${dmy(tdate(now))}` +
       (firstToday && isLate ? `\n⏰ ${late} daqiqa kechikdi — jarima ${fmt(s.late_fine)} so'm` : "") +
       (firstToday && isEarly ? `\n🌟 ${earlyMin} daqiqa erta keldi — bonus ${fmt(s.early_bonus)} so'm` : "") + `\n${locLine}`);
@@ -366,6 +374,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
       await checkDiscipline(s, emp);
     }
     if (firstToday && isEarly) await notify(emp.id, "bonus", "Erta kelish bonusi 🌟", `${earlyMin} daqiqa erta keldingiz — ${fmt(s.early_bonus)} so'm bonus`);
+    })());
     return { shift: sh, dist, ok, late: firstToday && isLate ? late : 0, early: firstToday && isEarly ? earlyMin : 0 };
   },
   async checkout({ body, s, emp }) {
@@ -382,7 +391,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     const { shifts, sales, adjs } = await rangeData(today, today, emp.id);
     const sm = summarize(emp, s, shifts, sales, adjs);
     await log(emp.id, emp.name, "Ishdan ketdi", `${thm(now)} • ${dur(ms)}`);
-    await tgMsg(s, `🔴 <b>${esc(emp.name)}</b> ishdan ketdi\n🕘 ${thm(open.start_at)} → ${thm(now)} (${dur(ms)})${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}\n💵 Bugungi ish haqi: <b>${fmt(sm.total)} so'm</b>`);
+    bg(tgMsg(s, `🔴 <b>${esc(emp.name)}</b> ishdan ketdi\n🕘 ${thm(open.start_at)} → ${thm(now)} (${dur(ms)})${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}\n💵 Bugungi ish haqi: <b>${fmt(sm.total)} so'm</b>`));
     return { worked_ms: ms, today_sum: sm };
   },
   async save_sale({ body, s, emp }) {
@@ -419,7 +428,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     await q(db.from("dv_tasks").update({ status: "accepted", accepted_at: new Date().toISOString() }).eq("id", t.id));
     await db.from("dv_notifications").update({ read: true }).eq("employee_id", emp.id).eq("ref_id", t.id);
     await log(emp.id, emp.name, "Vazifani qabul qildi", t.title);
-    await tgMsg(s, `✅ <b>${esc(emp.name)}</b> vazifani qabul qildi va unga javobgar:\n📌 ${esc(t.title)}`);
+    bg(tgMsg(s, `✅ <b>${esc(emp.name)}</b> vazifani qabul qildi va unga javobgar:\n📌 ${esc(t.title)}`));
     return { ok: true };
   },
   async task_done({ body, s, emp }) {
@@ -427,7 +436,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     if (t.status === "new") fail("Avval vazifani tasdiqlang");
     await q(db.from("dv_tasks").update({ status: "done", done_at: new Date().toISOString(), employee_note: body.note || null }).eq("id", t.id));
     await log(emp.id, emp.name, "Vazifani bajardi", t.title);
-    await tgMsg(s, `🏁 <b>${esc(emp.name)}</b> vazifani bajardi:\n📌 ${esc(t.title)}${body.note ? `\n💬 ${esc(body.note)}` : ""}`);
+    bg(tgMsg(s, `🏁 <b>${esc(emp.name)}</b> vazifani bajardi:\n📌 ${esc(t.title)}${body.note ? `\n💬 ${esc(body.note)}` : ""}`));
     return { ok: true };
   },
   async notif_read({ emp }) {
@@ -860,8 +869,12 @@ Deno.serve(async (req) => {
   const json = (d: unknown, status = 200) => new Response(JSON.stringify(d), { status, headers: { ...CORS, "content-type": "application/json" } });
   try {
     const body = await req.json().catch(() => ({}));
-    const s = await settings();
     const action = String(body.action || "");
+    const needSess = !!body.token && action !== "cron";
+    const [s, sessRow] = await Promise.all([
+      settings(),
+      needSess ? q<any>(db.from("dv_sessions").select("*, emp:dv_employees(*)").eq("token", body.token).maybeSingle()) : Promise.resolve(null),
+    ]);
 
     if (action === "cron") {
       if (req.headers.get("x-cron") !== s.cron_secret) return json({ error: "forbidden" }, 403);
@@ -877,23 +890,23 @@ Deno.serve(async (req) => {
 
     if (publicActions[action]) return json({ data: await publicActions[action]({ body, s }) });
 
-    const sess = body.token ? await q<any>(db.from("dv_sessions").select("*").eq("token", body.token).maybeSingle()) : null;
+    const sess = sessRow;
     if (!sess) return json({ error: "Sessiya tugagan. Qayta kiring", auth: true }, 401);
 
     if (action === "logout") {
       await db.from("dv_sessions").delete().eq("token", body.token);
       if (sess.role === "employee") {
-        const e = await q<any>(db.from("dv_employees").select("name").eq("id", sess.employee_id).maybeSingle());
+        const e = sess.emp;
         if (e) await log(sess.employee_id, e.name, "Tizimdan chiqdi");
       } else await log(null, s.admin_name || "Rahbar", "Tizimdan chiqdi");
       return json({ data: { ok: true } });
     }
 
-    db.from("dv_sessions").update({ last_seen: new Date().toISOString() }).eq("token", body.token).then(() => {});
+    if (!sess.last_seen || Date.now() - new Date(sess.last_seen).getTime() > 5 * 60e3) bg(Promise.resolve(db.from("dv_sessions").update({ last_seen: new Date().toISOString() }).eq("token", body.token)));
 
     if (sess.role === "admin" && adminActions[action]) return json({ data: await adminActions[action]({ body, s, sess }) });
     if (sess.role === "employee" && empActions[action]) {
-      const emp = await q<any>(db.from("dv_employees").select("*").eq("id", sess.employee_id).eq("active", true).maybeSingle());
+      const emp = sess.emp && sess.emp.active ? sess.emp : null;
       if (!emp) return json({ error: "Xodim faol emas", auth: true }, 401);
       return json({ data: await empActions[action]({ body, s, sess, emp }) });
     }

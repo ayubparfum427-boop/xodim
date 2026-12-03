@@ -11,8 +11,9 @@
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Unbounded:wght@500;700;800&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Unbounded:wght@500;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="preconnect" href="https://vpzhlmpsxoxaumtsvroy.supabase.co">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
 <style>
 :root{
   --bg:#030605;--bg2:#07100c;--card:rgba(255,255,255,.045);--card2:rgba(255,255,255,.07);--line:rgba(255,255,255,.09);
@@ -236,12 +237,20 @@ lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2
 };
 
 // ---------- core ----------
+// Tezlik: server baza bilan bir mintaqada ishlaydi, oldindan tekshiruv (preflight) so'rovi yo'q, o'qish natijalari 20 soniya keshlanadi
+const API_URL=API+'?forceFunctionRegion=ap-northeast-2';
+const READ=new Set(['info','me','dashboard','employees','employee_stats','report','tasks','discipline','get_settings','activity','ai_history','ai_memory']);
+const CACHE=new Map();
 async function api(action,p={},quiet){
+  const key=action+'|'+JSON.stringify(p);
+  if(READ.has(action)){const c=CACHE.get(key);if(c&&Date.now()-c.t<20000)return c.d}
+  else CACHE.clear();
   try{
-    const r=await fetch(API,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,token:S.token,...p})});
+    const r=await fetch(API_URL,{method:'POST',headers:{'content-type':'text/plain;charset=UTF-8'},body:JSON.stringify({action,token:S.token,...p})});
     const j=await r.json().catch(()=>({error:'Server javobi noto‘g‘ri'}));
     if(j.auth){logoutLocal();throw new Error(j.error)}
     if(j.error)throw new Error(j.error);
+    if(READ.has(action))CACHE.set(key,{t:Date.now(),d:j.data});
     return j.data;
   }catch(e){
     if(!quiet)toast(e.message==='Failed to fetch'?'Internet aloqasi yo‘q':e.message,'err');
@@ -252,7 +261,7 @@ let tt;function toast(m,t='ok'){const el=$('#toast');el.textContent=m;el.classNa
 function loading(on){$('#loader').style.display=on?'grid':'none'}
 function vib(p=20){try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}}
 function saveAuth(t,r){S.token=t;S.role=r;try{localStorage.setItem('dv_token',t);localStorage.setItem('dv_role',r)}catch(e){}}
-function logoutLocal(){S.token=null;S.role=null;try{localStorage.removeItem('dv_token');localStorage.removeItem('dv_role')}catch(e){};clearAll();setTimeout(boot,10)}
+function logoutLocal(){CACHE.clear();S.data=null;S.token=null;S.role=null;try{localStorage.removeItem('dv_token');localStorage.removeItem('dv_role')}catch(e){};clearAll();setTimeout(boot,10)}
 function clearAll(){S.charts.forEach(c=>c.destroy());S.charts=[];S.timers.forEach(clearInterval);S.timers=[]}
 function avc(e){return e&&e.photo?`<img src="${e.photo}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">`:esc(initials(e?.name))}
 function pickPhoto(cb){const i=document.createElement('input');i.type='file';i.accept='image/*';i.onchange=()=>{const f=i.files[0];if(!f)return;const img=new Image();img.onload=()=>{const cv=document.createElement('canvas'),sz=220;cv.width=cv.height=sz;const x=cv.getContext('2d');const m=Math.min(img.width,img.height);x.drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,sz,sz);cb(cv.toDataURL('image/jpeg',.82))};img.src=URL.createObjectURL(f)};i.click()}
@@ -266,8 +275,8 @@ function countUp(){ $$('[data-count]').forEach(el=>{const to=+el.dataset.count,s
 function modal(html,wide){const ov=document.createElement('div');ov.className='ov';ov.innerHTML=`<div class="sheet ${wide?'wide':''}" style="position:relative"><button class="btn sm x" data-close>✕</button>${html}</div>`;ov.addEventListener('click',e=>{if(e.target===ov||e.target.closest('[data-close]'))ov.remove()});document.body.appendChild(ov);return ov}
 function confirmBox(text){return new Promise(res=>{const m=modal(`<h2>Tasdiqlang</h2><p class="mut" style="margin-bottom:18px">${text}</p><div class="g2"><button class="btn" data-close>Bekor</button><button class="btn dan" id="cy">Ha</button></div>`);$('#cy',m).onclick=()=>{m.remove();res(true)};m.addEventListener('click',e=>{if(e.target.closest('[data-close]'))res(false)})})}
 function getLoc(){return new Promise(res=>{if(!navigator.geolocation)return res(null);navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lng:p.coords.longitude,acc:Math.round(p.coords.accuracy)}),()=>res(null),{enableHighAccuracy:true,timeout:15000,maximumAge:0})})}
-Chart.defaults.color='#8aa39a';Chart.defaults.font.family='Manrope';Chart.defaults.borderColor='rgba(255,255,255,.06)';
-function mkChart(id,cfg){const c=$('#'+id);if(!c)return;const ctx=c.getContext('2d');const ch=new Chart(ctx,cfg);S.charts.push(ch);return ch}
+function chartInit(){if(S._chi)return;S._chi=1;Chart.defaults.color='#8aa39a';Chart.defaults.font.family='Manrope';Chart.defaults.borderColor='rgba(255,255,255,.06)'}
+function mkChart(id,cfg,tries=0){if(!window.Chart){if(tries<60)setTimeout(()=>mkChart(id,cfg,tries+1),120);return}chartInit();const c=$('#'+id);if(!c)return;const ctx=c.getContext('2d');const ch=new Chart(ctx,cfg);S.charts.push(ch);return ch}
 function grad(id,a='rgba(52,211,153,.55)',b='rgba(52,211,153,0)'){const c=$('#'+id);if(!c)return a;const g=c.getContext('2d').createLinearGradient(0,0,0,240);g.addColorStop(0,a);g.addColorStop(1,b);return g}
 const chartOpts=(extra={})=>({responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{backgroundColor:'#0b1713',borderColor:'rgba(52,211,153,.4)',borderWidth:1,padding:10,cornerRadius:10}},scales:{x:{grid:{display:false}},y:{beginAtZero:true,ticks:{callback:v=>v>=1e6?(v/1e6)+'M':v>=1e3?(v/1e3)+'k':v}}},animation:{duration:1200,easing:'easeOutQuart'},...extra});
 function navBtns(items,cur){return items.map(([k,ic,t])=>`<button data-tab="${k}" class="${cur===k?'on':''}">${I[ic]}<span>${t}</span></button>`).join('')}
@@ -286,10 +295,18 @@ function paySummaryRows(s){return `
 
 // ---------- boot / login ----------
 async function boot(){
-  loading(true);clearAll();
-  try{S.info=await api('info',{},true)}catch(e){loading(false);root.innerHTML=`<div class="login"><div class="empty">Server bilan aloqa yo‘q.<br><br><button class="btn pri" onclick="boot()">Qayta urinish</button></div></div>`;return}
+  clearAll();
+  let cached=null;try{cached=JSON.parse(localStorage.getItem('dv_info')||'null')}catch(e){}
+  const fresh=api('info',{},true).then(i=>{S.info=i;document.title=i.company_name;try{localStorage.setItem('dv_info',JSON.stringify(i))}catch(e){}return i});
+  if(cached&&cached.has_admin){
+    S.info=cached;loading(false);
+    fresh.then(i=>{if(!S.token&&!document.querySelector('.ov'))loginScreen()}).catch(()=>{});
+  }else{
+    loading(true);
+    try{await fresh}catch(e){loading(false);root.innerHTML=`<div class="login"><div class="empty">Server bilan aloqa yo‘q.<br><br><button class="btn pri" onclick="boot()">Qayta urinish</button></div></div>`;return}
+    loading(false);
+  }
   document.title=S.info.company_name;
-  loading(false);
   if(!S.info.has_admin)return setupScreen();
   if(S.token&&S.role){S.tab='home';return render()}
   loginScreen();
@@ -341,7 +358,7 @@ async function doLogout(){try{await api('logout',{},true)}catch(e){}logoutLocal(
 // EMPLOYEE
 // =====================================================================
 const Emp={month:null,
- async load(){const d=await api('me',{month:this.month||undefined});d._fetched=Date.now();d._skew=Date.now()-new Date(d.server_now).getTime();S.data=d;this.month=d.month;return d},
+ async load(){const d=await api('me',{month:this.month||undefined});if(!d._fetched){d._fetched=Date.now();d._skew=Date.now()-new Date(d.server_now).getTime()}S.data=d;this.month=d.month;return d},
  async render(){
   if(!S.data||S._reload!==false){loading(true);try{await this.load()}catch(e){loading(false);return}loading(false)}
   S._reload=true;
@@ -1116,7 +1133,7 @@ Object.assign(Admin,{
    <div class="main"><div class="top"><div class="brand">${logoHTML()}<div style="min-width:0"><div class="nm">${NAV_A2.find(x=>x[0]===S.tab)?.[2]||''}</div><div class="sub">${esc(S.info.company_name)} • ${esc(S.info.admin_name||'Rahbar')}</div></div></div><button class="bell" id="toai" title="AI maslahatchi">${I.ai}</button><button class="bell" id="rf" title="Yangilash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button></div>
    <div class="wrap" id="view"><div class="empty"><div class="spin" style="margin:40px auto"></div></div></div></div>
    <nav class="nav">${navBtns(NAV_A2.map(([k,ic,t])=>[k,ic,t.split(/[ /]/)[0]]),S.tab)}</nav></div>`;
-  bindNav();$('#lo2').onclick=doLogout;$('#rf').onclick=()=>{vib(10);render()};$('#toai').onclick=()=>{S.tab='ai';render()};
+  bindNav();$('#lo2').onclick=doLogout;$('#rf').onclick=()=>{vib(10);CACHE.clear();render()};$('#toai').onclick=()=>{S.tab='ai';render()};
   $('.side').style.overflowY='auto';
   const v=$('#view');
   try{await (this[S.tab]||this.home).call(this,v)}catch(e){console.error(e);v.innerHTML='<div class="empty">Yuklashda xatolik. Yangilashni bosing</div>'}
