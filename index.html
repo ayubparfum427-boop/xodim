@@ -56,7 +56,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .big{font-size:26px;font-weight:800}
 .green{color:var(--g2)}.red{color:var(--red)}.amb{color:var(--amb)}
 .kpi .lbl{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px}
-.kpi .val{font-size:22px;font-weight:800;margin-top:6px;font-family:Unbounded;letter-spacing:-.03em}
+.kpi .val{font-size:clamp(15px,4.6vw,22px);white-space:nowrap;font-weight:800;margin-top:6px;font-family:Unbounded;letter-spacing:-.03em}
 .kpi .ic{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:rgba(16,185,129,.14);color:var(--g2);margin-bottom:10px;font-size:17px}
 .sec-t{display:flex;align-items:center;justify-content:space-between;margin:6px 2px 2px}
 .sec-t h3{font-size:15px;font-weight:800}
@@ -147,6 +147,7 @@ td{padding:11px 8px;border-bottom:1px solid rgba(255,255,255,.05);vertical-align
 .gbtn{position:absolute;inset:22px;border-radius:50%;border:0;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-family:Unbounded;font-weight:800;font-size:15px;color:#02140d;background:radial-gradient(circle at 30% 25%,#a7f3d0,#10b981 45%,#047857 80%,#022c22);box-shadow:0 26px 50px -10px rgba(16,185,129,.7),inset 0 4px 10px rgba(255,255,255,.55),inset 0 -14px 30px rgba(0,0,0,.4);transition:transform .2s;animation:breath 3s ease-in-out infinite}
 .gbtn:active{transform:scale(.94) rotateX(10deg)}
 .gbtn svg{width:42px;height:42px}
+.gbtn.otb span{font-size:13px;line-height:1.25;text-align:center}
 .gbtn.otb.otb{background:radial-gradient(circle at 30% 25%,#fef3c7,#f59e0b 45%,#b45309 80%,#451a03);box-shadow:0 26px 50px -10px rgba(245,158,11,.7),inset 0 4px 10px rgba(255,255,255,.55),inset 0 -14px 30px rgba(0,0,0,.4)}
 .gbtn.stop{background:radial-gradient(circle at 30% 25%,#ffffff,#d6e9e1 40%,#7d9990 85%,#2d3f39);box-shadow:0 26px 50px -10px rgba(255,255,255,.3),inset 0 4px 10px #fff,inset 0 -14px 30px rgba(0,0,0,.35)}
 @keyframes breath{50%{box-shadow:0 30px 70px -6px rgba(16,185,129,.9),inset 0 4px 10px rgba(255,255,255,.55),inset 0 -14px 30px rgba(0,0,0,.4)}}
@@ -385,7 +386,7 @@ const Emp={month:null,
   const nowMinL=(()=>{const t=new Date(Date.now()+TZ);return t.getUTCHours()*60+t.getUTCMinutes()})();
   const afterEnd=nowMinL>=we_h*60+we_m;
   const regDone=!open&&afterEnd&&d.shifts.some(x=>x.work_date===d.today&&x.kind!=='overtime'&&x.end_at);
-  const bigLabel=open?(isOT?'QO‘SHIMCHA ISHNI<br>TUGATDIM':'ISHNI<br>TUGATDIM'):regDone?'QO‘SHIMCHA<br>ISH':'ISHGA<br>KELDIM';
+  const bigLabel=open?(isOT?'QO‘SHIMCHA<br>ISHNI<br>TUGATDIM':'ISHNI<br>TUGATDIM'):regDone?'QO‘SHIMCHA<br>ISH':'ISHGA<br>KELDIM';
   const bigAction=open?'checkout':regDone?'overtime':'checkin';
   v.innerHTML=`<div class="stack fadein">
    <div class="card glow hero tilt3" style="transition:transform .3s">
