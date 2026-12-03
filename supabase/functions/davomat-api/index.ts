@@ -71,6 +71,10 @@ function lateMinutes(s: any, start: Date) {
   return Math.max(0, mins - (h * 60 + m));
 }
 
+// har bir xodimning shaxsiy ish vaqti (bo'sh bo'lsa — umumiy)
+const effS = (s: any, e: any) => (e && (e.work_start || e.work_end)) ? { ...s, work_start: e.work_start || s.work_start, work_end: e.work_end || s.work_end } : s;
+const HM = (v: any) => (v && /^\d{1,2}:\d{2}$/.test(String(v)) ? String(v).padStart(5, "0") : null);
+
 // ---------- payroll ----------
 const schedAt = (date: string, hm: string) => Date.parse(`${date}T${(hm || "09:00").slice(0, 5)}:00Z`) - TZ;
 function shiftOtMin(s: any, sh: any) {
@@ -84,7 +88,8 @@ function shiftOtMin(s: any, sh: any) {
   return m >= Number(s.overtime_min || 0) ? m : 0;
 }
 
-function summarize(e: any, s: any, shifts: any[], sales: any[], adjs: any[]) {
+function summarize(e: any, s0: any, shifts: any[], sales: any[], adjs: any[]) {
+  const s = effS(s0, e);
   const now = Date.now();
   let ms = 0, otMin = 0;
   const byDay = new Map<string, any[]>();
@@ -250,10 +255,10 @@ type Ctx = { body: any; s: any; sess?: any; emp?: any };
 
 const publicActions: Record<string, (c: Ctx) => Promise<any>> = {
   async info({ s }) {
-    const emps = await q<any[]>(db.from("dv_employees").select("id,name,position,color,pin_hash").eq("active", true).order("name"));
+    const emps = await q<any[]>(db.from("dv_employees").select("id,name,position,color,pin_hash,photo").eq("active", true).order("name"));
     return {
       company_name: s.company_name, logo: s.logo, admin_name: s.admin_name, has_admin: !!s.admin_pin_hash,
-      employees: emps.map((e) => ({ id: e.id, name: e.name, position: e.position, color: e.color, has_pin: !!e.pin_hash })),
+      employees: emps.map((e) => ({ id: e.id, name: e.name, position: e.position, color: e.color, photo: e.photo, has_pin: !!e.pin_hash })),
     };
   },
   async setup_admin({ body, s }) {
@@ -307,19 +312,20 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     ]);
     return {
       tasks, notifs, disc, unread: notifs.filter((n) => !n.read).length, rules_text: s.rules_text, ai_on: !!s.ai_key,
-      rules: rulesOut(s),
+      rules: rulesOut(effS(s, emp)),
       server_now: new Date().toISOString(), today, month: mr.ym,
       emp: publicEmp(emp),
       cfg: {
         company_name: s.company_name, logo: s.logo, bonus_percent: Number(pct), lunch_allowance: Number(s.lunch_allowance),
-        work_start: s.work_start, work_end: s.work_end, require_location: s.require_location, shop_set: s.shop_lat != null,
+        work_start: effS(s, emp).work_start, work_end: effS(s, emp).work_end, own_schedule: !!(emp.work_start || emp.work_end), require_location: s.require_location, shop_set: s.shop_lat != null,
         shop_radius: s.shop_radius, late_fine: Number(s.late_fine), work_days_per_month: s.work_days_per_month,
       },
       open, today_sum: todaySum, month_sum: monthSum, shifts, sales, adjs,
       today_sale: tSa[0] || null,
     };
   },
-  async checkin({ body, s, emp }) {
+  async checkin({ body, s: s0, emp }) {
+    const s = effS(s0, emp);
     const open = await q<any>(db.from("dv_shifts").select("id").eq("employee_id", emp.id).is("end_at", null).limit(1).maybeSingle());
     if (open) fail("Siz allaqachon ishdasiz");
     const lat = Number(body.lat), lng = Number(body.lng);
@@ -431,6 +437,13 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
   async ai_chat({ body, s, emp }) { return await aiChat(s, "employee", emp, String(body.message || "")); },
   async ai_history({ emp }) { return await aiHistory(emp.id); },
   async ai_clear({ emp }) { await db.from("dv_ai_messages").delete().eq("owner", emp.id); return { ok: true }; },
+  async set_photo({ body, emp }) {
+    const ph = body.photo ? String(body.photo) : null;
+    if (ph && (!ph.startsWith("data:image/") || ph.length > 200000)) fail("Rasm noto'g'ri yoki juda katta");
+    await q(db.from("dv_employees").update({ photo: ph }).eq("id", emp.id));
+    await log(emp.id, emp.name, ph ? "Profil rasmini o'zgartirdi" : "Profil rasmini o'chirdi");
+    return { ok: true };
+  },
   async change_pin({ body, emp }) {
     if ((await sha(String(body.old || ""))) !== emp.pin_hash) fail("Eski PIN noto'g'ri");
     if (!/^\d{4,6}$/.test(body.pin || "")) fail("Yangi PIN 4–6 ta raqam bo'lsin");
@@ -489,8 +502,10 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
       hourly_rate: Number(e.hourly_rate) || 0, daily_rate: Number(e.daily_rate) || 0, monthly_salary: Number(e.monthly_salary) || 0,
       bonus_percent: e.bonus_percent === "" || e.bonus_percent == null ? null : Number(e.bonus_percent),
       overtime_rate: e.overtime_rate === "" || e.overtime_rate == null ? null : Number(e.overtime_rate),
+      work_start: HM(e.work_start), work_end: HM(e.work_end),
       active: e.active !== false,
     };
+    if (e.photo !== undefined) { if (e.photo && e.photo.length > 200000) fail("Rasm juda katta"); row.photo = e.photo || null; }
     if (e.pin) { if (!/^\d{4,6}$/.test(e.pin)) fail("PIN 4–6 ta raqam bo'lsin"); row.pin_hash = await sha(e.pin); }
     let saved;
     if (e.id) { saved = await q(db.from("dv_employees").update(row).eq("id", e.id).select().single()); await log(e.id, "Rahbar", "Xodim ma'lumotlari tahrirlandi", row.name); }
@@ -522,6 +537,8 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
   },
   async save_shift({ body, s }) {
     const x = body.shift;
+    const se = await q<any>(db.from("dv_employees").select("work_start,work_end").eq("id", x.employee_id).single());
+    s = effS(s, se);
     const start = new Date(x.start_at);
     if (isNaN(start.getTime())) fail("Boshlanish vaqti noto'g'ri");
     const row: any = { start_at: start.toISOString(), end_at: x.end_at ? new Date(x.end_at).toISOString() : null, work_date: tdate(start), note: x.note || null, edited_by_admin: true, late_min: lateMinutes(s, start), ot_override_min: x.ot_override_min === "" || x.ot_override_min == null ? null : Math.max(0, Math.round(Number(x.ot_override_min))) };
@@ -748,7 +765,7 @@ async function aiContext(s: any, role: string, emp: any) {
       const sh = shifts.filter((x) => x.employee_id === e.id);
       const tsh = sh.filter((x) => x.work_date === today);
       return {
-        ism: e.name, lavozim: e.position, faol: e.active, tolov_turi: e.pay_type, soatlik: Number(e.hourly_rate), kunlik: Number(e.daily_rate), oylik: Number(e.monthly_salary),
+        ism: e.name, lavozim: e.position, faol: e.active, ish_vaqti: `${effS(s, e).work_start}-${effS(s, e).work_end}`, tolov_turi: e.pay_type, soatlik: Number(e.hourly_rate), kunlik: Number(e.daily_rate), oylik: Number(e.monthly_salary),
         bugun: tsh.length ? tsh.map((x) => `${thm(x.start_at)}-${x.end_at ? thm(x.end_at) : "hozir ishda"}${x.start_ok === false ? ` (do'kondan ${x.start_dist} m uzoqda!)` : ""}`).join(", ") : "kelmagan",
         oy: compactSum(summarize(e, s, sh, sales.filter((x) => x.employee_id === e.id), adjs.filter((x) => x.employee_id === e.id))),
         vazifalar: tasks.filter((t) => t.employee_id === e.id).map((t) => `[${t.status}] ${t.title}${t.due_at ? " muddat " + tdate(new Date(t.due_at)) : ""}`),
@@ -762,7 +779,7 @@ async function aiContext(s: any, role: string, emp: any) {
       q<any[]>(db.from("dv_tasks").select("*").eq("employee_id", emp.id).order("created_at", { ascending: false }).limit(50)),
       q<any[]>(db.from("dv_discipline").select("*").eq("employee_id", emp.id).neq("status", "cancelled")),
     ]);
-    base.men = { ism: emp.name, lavozim: emp.position, tolov_turi: emp.pay_type, soatlik: Number(emp.hourly_rate), kunlik: Number(emp.daily_rate), oylik: Number(emp.monthly_salary), bonus_foizi: Number(emp.bonus_percent ?? s.bonus_percent) };
+    base.men = { ish_vaqti: `${effS(s, emp).work_start}-${effS(s, emp).work_end}`, ism: emp.name, lavozim: emp.position, tolov_turi: emp.pay_type, soatlik: Number(emp.hourly_rate), kunlik: Number(emp.daily_rate), oylik: Number(emp.monthly_salary), bonus_foizi: Number(emp.bonus_percent ?? s.bonus_percent) };
     base.bu_oy = compactSum(summarize(emp, s, shifts, sales, adjs));
     base.bugun = shifts.filter((x) => x.work_date === today).map((x) => `${thm(x.start_at)}-${x.end_at ? thm(x.end_at) : "hozir ishda"}`);
     base.vazifalarim = tasks.map((t) => `[${t.status}] ${t.title} — ${t.description || ""}${t.due_at ? " muddat " + tdate(new Date(t.due_at)) : ""}`);

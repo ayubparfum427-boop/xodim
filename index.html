@@ -82,7 +82,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}
 th{text-align:left;color:var(--mut);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding:10px 8px;border-bottom:1px solid var(--line)}
 td{padding:11px 8px;border-bottom:1px solid rgba(255,255,255,.05);vertical-align:middle}
 .tbl{overflow-x:auto;margin:0 -6px}
-.av{width:38px;height:38px;border-radius:13px;display:grid;place-items:center;font-weight:800;color:#02140d;flex:none;font-size:14px}
+.av{overflow:hidden;width:38px;height:38px;border-radius:13px;display:grid;place-items:center;font-weight:800;color:#02140d;flex:none;font-size:14px}
 .list .it{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.05)}
 .list .it:last-child{border:0}
 .grow{flex:1;min-width:0}
@@ -254,6 +254,8 @@ function vib(p=20){try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}}
 function saveAuth(t,r){S.token=t;S.role=r;try{localStorage.setItem('dv_token',t);localStorage.setItem('dv_role',r)}catch(e){}}
 function logoutLocal(){S.token=null;S.role=null;try{localStorage.removeItem('dv_token');localStorage.removeItem('dv_role')}catch(e){};clearAll();setTimeout(boot,10)}
 function clearAll(){S.charts.forEach(c=>c.destroy());S.charts=[];S.timers.forEach(clearInterval);S.timers=[]}
+function avc(e){return e&&e.photo?`<img src="${e.photo}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">`:esc(initials(e?.name))}
+function pickPhoto(cb){const i=document.createElement('input');i.type='file';i.accept='image/*';i.onchange=()=>{const f=i.files[0];if(!f)return;const img=new Image();img.onload=()=>{const cv=document.createElement('canvas'),sz=220;cv.width=cv.height=sz;const x=cv.getContext('2d');const m=Math.min(img.width,img.height);x.drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,sz,sz);cb(cv.toDataURL('image/jpeg',.82))};img.src=URL.createObjectURL(f)};i.click()}
 function logoHTML(cls='logo',logo=S.info?.logo,name=S.info?.company_name){return `<div class="${cls}">${logo?`<img src="${logo}" alt="">`:esc(initials(name||'D'))}</div>`}
 function tilt(){if(matchMedia('(hover:none)').matches)return;$$('.tilt').forEach(el=>{if(el._t)return;el._t=1;el.addEventListener('mousemove',e=>{const r=el.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;el.style.transform=`perspective(900px) rotateY(${x*10}deg) rotateX(${-y*10}deg)`});el.addEventListener('mouseleave',()=>el.style.transform='')})}
 function gyro(){ // subtle 3D on phones
@@ -311,7 +313,7 @@ function loginScreen(){
    <div style="text-align:center"><h1 class="h" style="font-size:26px">${esc(inf.company_name)}</h1><p class="mut" style="margin-top:6px">Kim sifatida kirasiz?</p></div>
    <div class="who">
     <div class="card glow tilt" data-who="admin"><div class="av" style="background:linear-gradient(135deg,#fff,#a7f3d0)">${I.lock.replace('<svg','<svg width="24" height="24"')}</div><b>${esc(inf.admin_name||'Rahbar')}</b><div class="xs mut" style="margin-top:4px">Rahbar paneli</div></div>
-    ${inf.employees.map(e=>`<div class="card tilt" data-who="${e.id}"><div class="av" style="background:${e.color||'#10b981'}">${esc(initials(e.name))}</div><b class="ell" style="display:block">${esc(e.name)}</b><div class="xs mut ell" style="margin-top:4px">${esc(e.position||'Xodim')}</div></div>`).join('')}
+    ${inf.employees.map(e=>`<div class="card tilt" data-who="${e.id}"><div class="av" style="background:${e.color||'#10b981'}">${avc(e)}</div><b class="ell" style="display:block">${esc(e.name)}</b><div class="xs mut ell" style="margin-top:4px">${esc(e.position||'Xodim')}</div></div>`).join('')}
    </div>
    ${inf.employees.length?'':'<p class="mut sm">Hali xodimlar yo‘q — rahbar sifatida kirib qo‘shing</p>'}
   </div>`;
@@ -322,7 +324,7 @@ function pinPad(who){
   const inf=S.info;const e=inf.employees.find(x=>x.id===who);
   const name=who==='admin'?(inf.admin_name||'Rahbar'):e.name;
   let pin='';
-  const m=modal(`<div style="text-align:center"><div class="av" style="margin:0 auto 12px;width:58px;height:58px;border-radius:20px;font-size:22px;background:${who==='admin'?'#fff':(e.color||'#10b981')}">${esc(initials(name))}</div><h2 style="margin:0">${esc(name)}</h2><p class="mut sm">PIN kodni kiriting</p>
+  const m=modal(`<div style="text-align:center"><div class="av" style="margin:0 auto 12px;width:58px;height:58px;border-radius:20px;font-size:22px;background:${who==='admin'?'#fff':(e.color||'#10b981')}">${who==='admin'?esc(initials(name)):avc(e)}</div><h2 style="margin:0">${esc(name)}</h2><p class="mut sm">PIN kodni kiriting</p>
    <div class="pinbox" id="pb">${'<i></i>'.repeat(4)}</div>
    <div class="pad">${[1,2,3,4,5,6,7,8,9].map(n=>`<button data-n="${n}">${n}</button>`).join('')}<button data-n="ok" style="font-size:15px;color:var(--g2)">OK</button><button data-n="0">0</button><button data-n="del" style="font-size:18px">⌫</button></div></div>`);
   const pb=$('#pb',m);
@@ -496,7 +498,7 @@ const Emp={month:null,
  set(v,d){
   const e=d.emp;
   v.innerHTML=`<div class="stack fadein">
-   <div class="card glow tilt3" style="text-align:center"><div class="av" style="margin:0 auto 10px;width:64px;height:64px;border-radius:22px;font-size:24px;background:${e.color}">${esc(initials(e.name))}</div><h3 class="h">${esc(e.name)}</h3><div class="mut sm">${esc(e.position||'Xodim')} ${e.phone?'• '+esc(e.phone):''}</div>
+   <div class="card glow tilt3" style="text-align:center"><div class="av" id="myph" style="margin:0 auto 10px;width:84px;height:84px;border-radius:28px;font-size:28px;background:${e.color};cursor:pointer;box-shadow:0 0 0 3px rgba(52,211,153,.5),0 16px 40px -10px rgba(16,185,129,.6)">${avc(e)}</div><div class="row" style="justify-content:center;gap:8px;margin-bottom:10px"><button class="btn sm" id="phup">📷 Rasmimni qo‘yish</button>${e.photo?'<button class="btn sm" id="phdel">O‘chirish</button>':''}</div><h3 class="h">${esc(e.name)}</h3><div class="mut sm">${esc(e.position||'Xodim')} ${e.phone?'• '+esc(e.phone):''}</div>
     <div class="row" style="justify-content:center;margin-top:12px"><span class="tag in">${PAY[e.pay_type]}: ${e.pay_type==='hourly'?som(e.hourly_rate)+'/soat':e.pay_type==='daily'?som(e.daily_rate)+'/kun':som(e.monthly_salary)+'/oy'}</span></div></div>
    <div class="card"><div class="sec-t"><h3>🔐 PIN kodni o‘zgartirish</h3></div><div class="stack" style="margin-top:12px">
     <input class="inp" id="op" type="password" inputmode="numeric" maxlength="6" placeholder="Hozirgi PIN">
@@ -504,7 +506,7 @@ const Emp={month:null,
     <input class="inp" id="np2" type="password" inputmode="numeric" maxlength="6" placeholder="Yangi PIN takror">
     <button class="btn pri" id="cp">Saqlash</button></div></div>
    <div class="card"><div class="list">
-    <div class="it"><div class="grow">Ish vaqti</div><b>${d.cfg.work_start} – ${d.cfg.work_end}</b></div>
+    <div class="it"><div class="grow">Ish vaqtingiz ${d.cfg.own_schedule?'<span class="tag in">shaxsiy</span>':''}</div><b>${d.cfg.work_start} – ${d.cfg.work_end}</b></div>
     <div class="it"><div class="grow">Savdo bonusi</div><b>${d.cfg.bonus_percent}%</b></div>
     ${d.cfg.lunch_allowance?`<div class="it"><div class="grow">Obed puli (kuniga)</div><b>${som(d.cfg.lunch_allowance)}</b></div>`:''}
     <div class="it"><div class="grow">Lokatsiya nazorati</div><b>${d.cfg.require_location?'Yoqilgan':'O‘chiq'}</b></div></div></div>
@@ -512,6 +514,9 @@ const Emp={month:null,
   </div>`;
   $('#cp').onclick=async()=>{if($('#np').value!==$('#np2').value)return toast('Yangi PIN mos emas','err');try{await api('change_pin',{old:$('#op').value,pin:$('#np').value});toast('PIN o‘zgartirildi');$$('#op,#np,#np2').forEach(i=>i.value='')}catch(e){}};
   $('#lo').onclick=doLogout;
+  const up=()=>pickPhoto(async d=>{try{await api('set_photo',{photo:d});toast('📷 Rasm saqlandi');this.refresh()}catch(e){}});
+  $('#phup').onclick=up;$('#myph').onclick=up;
+  $('#phdel')?.addEventListener('click',async()=>{await api('set_photo',{photo:null});toast('Rasm o‘chirildi');this.refresh()});
  }
 };
 
@@ -554,7 +559,7 @@ const Admin={
    <div class="card"><div class="sec-t"><h3>So‘nggi 14 kun</h3><div class="row"><span class="tag in">■ Savdo</span><span class="tag">— Soat</span></div></div><div class="chartbox" style="height:250px"><canvas id="c14"></canvas></div></div>
    <div class="g2" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
     <div class="card"><div class="sec-t"><h3>Bugun — jonli holat</h3><span class="xs mut">${dmy(d.today)}</span></div><div class="list">
-     ${d.per.length?d.per.map(p=>{const f=p.today_shifts[0];return `<div class="it" data-emp="${p.emp.id}" style="cursor:pointer"><div class="av" style="background:${p.emp.color}">${esc(initials(p.emp.name))}</div><div class="grow"><b class="ell" style="display:block">${esc(p.emp.name)}</b><div class="xs mut">${f?`${thm(f.start_at)} → ${p.status==='in'?'hozir':thm(p.today_shifts.at(-1).end_at)} • ${hrs(p.today.hours)}${f.late_min?` • <span class="amb">${f.late_min}d kech</span>`:''}`:'Bugun kelmadi'}</div></div>
+     ${d.per.length?d.per.map(p=>{const f=p.today_shifts[0];return `<div class="it" data-emp="${p.emp.id}" style="cursor:pointer"><div class="av" style="background:${p.emp.color}">${avc(p.emp)}</div><div class="grow"><b class="ell" style="display:block">${esc(p.emp.name)}</b><div class="xs mut">${f?`${thm(f.start_at)} → ${p.status==='in'?'hozir':thm(p.today_shifts.at(-1).end_at)} • ${hrs(p.today.hours)}${f.late_min?` • <span class="amb">${f.late_min}d kech</span>`:''}`:'Bugun kelmadi'}</div></div>
       <div style="text-align:right">${p.status==='in'?'<span class="tag in"><span class="dot live"></span>Ishda</span>':p.status==='out'?'<span class="tag out">Ketdi</span>':'<span class="tag abs">Yo‘q</span>'}${f?`<div class="xs ${f.start_ok===false?'red':f.start_ok?'green':'mut'}" style="margin-top:4px">${f.start_ok===false?'⚠️ '+fmt(f.start_dist)+' m':f.start_ok?'📍 joyida':''}</div>`:''}</div></div>`}).join(''):'<div class="empty">Xodimlar yo‘q. «Xodimlar» bo‘limidan qo‘shing</div>'}
     </div></div>
     <div class="card"><div class="sec-t"><h3>So‘nggi harakatlar</h3><a href="#" id="allact" class="xs green">hammasi →</a></div><div class="feed">${this.feed(d.activity.slice(0,10))}</div></div>
@@ -577,16 +582,16 @@ const Admin={
   return list.map(a=>`<div class="it"><div class="ic">${ic(a.action)}</div><div class="grow"><div class="sm"><b>${esc(a.actor)}</b> — ${esc(a.action)}</div><div class="xs mut">${dmy(tdate(new Date(a.created_at)))} ${thm(a.created_at)}${a.details?' • '+esc(a.details):''}</div></div></div>`).join('')},
  // ---- STAFF
  async staff(v){
-  await this.loadEmps();
+  await this.loadEmps();if(!S._cfg)S._cfg=await api('get_settings',{},true).catch(()=>null);
   const act=this.emps.filter(e=>e.active),arch=this.emps.filter(e=>!e.active);
   v.innerHTML=`<div class="stack fadein">
    <div class="row between"><div class="mut sm">${act.length} ta faol xodim</div><button class="btn pri" id="add">${I.plus} Xodim qo‘shish</button></div>
    <div class="g3" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">
-    ${act.map(e=>`<div class="card tilt glow" style="cursor:pointer" data-ed="${e.id}"><div class="row"><div class="av" style="background:${e.color};width:48px;height:48px;border-radius:16px;font-size:17px">${esc(initials(e.name))}</div><div class="grow"><b class="ell" style="display:block">${esc(e.name)}</b><div class="xs mut ell">${esc(e.position||'Xodim')} ${e.phone?'• '+esc(e.phone):''}</div></div></div>
-     <div class="row" style="margin-top:14px;flex-wrap:wrap;gap:6px"><span class="tag in">${PAY[e.pay_type]}</span><span class="tag">${e.pay_type==='hourly'?som(e.hourly_rate)+'/soat':e.pay_type==='daily'?som(e.daily_rate)+'/kun':som(e.monthly_salary)+'/oy'}</span>${e.bonus_percent!=null?`<span class="tag">${e.bonus_percent}% bonus</span>`:''}${e.has_pin?'':'<span class="tag warn">PIN yo‘q</span>'}</div>
+    ${act.map(e=>`<div class="card tilt glow" style="cursor:pointer" data-ed="${e.id}"><div class="row"><div class="av" style="background:${e.color};width:48px;height:48px;border-radius:16px;font-size:17px">${avc(e)}</div><div class="grow"><b class="ell" style="display:block">${esc(e.name)}</b><div class="xs mut ell">${esc(e.position||'Xodim')} ${e.phone?'• '+esc(e.phone):''}</div></div></div>
+     <div class="row" style="margin-top:14px;flex-wrap:wrap;gap:6px"><span class="tag in">${PAY[e.pay_type]}</span><span class="tag">${e.pay_type==='hourly'?som(e.hourly_rate)+'/soat':e.pay_type==='daily'?som(e.daily_rate)+'/kun':som(e.monthly_salary)+'/oy'}</span>${e.bonus_percent!=null?`<span class="tag">${e.bonus_percent}% bonus</span>`:''}${e.work_start||e.work_end?`<span class="tag">🕘 ${e.work_start||'…'}–${e.work_end||'…'}</span>`:''}${e.has_pin?'':'<span class="tag warn">PIN yo‘q</span>'}</div>
      <div class="row" style="margin-top:12px;gap:8px"><button class="btn sm grow" data-st="${e.id}">📊 Statistika</button><button class="btn sm grow" data-ed2="${e.id}">✏️ Tahrirlash</button></div></div>`).join('')||'<div class="card empty">Hali xodim qo‘shilmagan</div>'}
    </div>
-   ${arch.length?`<div class="card"><div class="sec-t"><h3>Arxiv</h3></div><div class="list">${arch.map(e=>`<div class="it"><div class="av" style="background:#333;color:#aaa">${esc(initials(e.name))}</div><div class="grow">${esc(e.name)}</div><button class="btn sm" data-restore="${e.id}">Tiklash</button></div>`).join('')}</div></div>`:''}
+   ${arch.length?`<div class="card"><div class="sec-t"><h3>Arxiv</h3></div><div class="list">${arch.map(e=>`<div class="it"><div class="av" style="background:#333;color:#aaa">${avc(e)}</div><div class="grow">${esc(e.name)}</div><button class="btn sm" data-restore="${e.id}">Tiklash</button></div>`).join('')}</div></div>`:''}
   </div>`;
   $('#add').onclick=()=>this.empForm();
   $$('[data-ed2],[data-ed]',v).forEach(b=>b.onclick=ev=>{ev.stopPropagation();if(ev.target.closest('[data-st]'))return;this.empForm(this.emps.find(e=>e.id===(b.dataset.ed2||b.dataset.ed)))});
@@ -598,18 +603,22 @@ const Admin={
   const m=modal(`<h2>${isNew?'Yangi xodim':'Xodimni tahrirlash'}</h2><div class="stack">
    <div class="g2"><label class="f">Ism familiya<input class="inp" id="e_n" value="${esc(e.name||'')}"></label><label class="f">Lavozim<input class="inp" id="e_p" value="${esc(e.position||'')}" placeholder="Sotuvchi"></label></div>
    <div class="g2"><label class="f">Telefon<input class="inp" id="e_t" value="${esc(e.phone||'')}" inputmode="tel" placeholder="+998"></label><label class="f">${isNew?'PIN kod':'Yangi PIN (bo‘sh = o‘zgarmaydi)'}<input class="inp" id="e_pin" inputmode="numeric" maxlength="6" placeholder="4–6 raqam"></label></div>
+   <div class="row" style="gap:14px;align-items:center"><div class="av" id="e_ph" style="width:64px;height:64px;border-radius:20px;font-size:22px;background:${e.color}">${avc(e)}</div><div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn sm" id="e_phb">📷 Rasm yuklash</button><button type="button" class="btn sm" id="e_phx">O‘chirish</button></div></div>
+   <label class="f">Shaxsiy ish vaqti (bo‘sh qoldirsangiz — umumiy ${S._cfg?esc(S._cfg.work_start)+'–'+esc(S._cfg.work_end):''})<div class="g2"><input class="inp" type="time" id="e_ws" value="${e.work_start||''}"><input class="inp" type="time" id="e_we" value="${e.work_end||''}"></div><span class="xs" style="font-weight:500">Kechikish, erta kelish va qo‘shimcha soat shu vaqt bo‘yicha hisoblanadi</span></label>
    <label class="f">Rang<div class="row" style="gap:8px">${COLORS.map(c=>`<button type="button" data-c="${c}" style="width:32px;height:32px;border-radius:10px;border:2px solid ${c===e.color?'#fff':'transparent'};background:${c};cursor:pointer"></button>`).join('')}</div></label>
    <label class="f">Haq to‘lash turi<div class="seg" id="e_pt">${Object.entries(PAY).map(([k,t])=>`<button type="button" data-pt="${k}" class="${e.pay_type===k?'on':''}">${t}</button>`).join('')}</div></label>
    <div id="rates"></div>
    <div class="g2"><label class="f">Shaxsiy bonus foizi (bo‘sh = umumiy)<input class="inp" id="e_b" inputmode="decimal" value="${e.bonus_percent??''}" placeholder="Umumiy foiz"></label><label class="f">Qo‘shimcha soat haqi (bo‘sh = umumiy)<input class="inp" id="e_ot" inputmode="numeric" value="${e.overtime_rate??''}" placeholder="so‘m/soat"></label></div>
    <div class="row" style="gap:10px"><button class="btn pri grow" id="e_s">Saqlash</button>${isNew?'':'<button class="btn dan" id="e_d">O‘chirish</button>'}</div></div>`);
-  let color=e.color,pt=e.pay_type;
+  let color=e.color,pt=e.pay_type,photo;
+  $('#e_phb',m).onclick=()=>pickPhoto(d=>{photo=d;$('#e_ph',m).innerHTML=`<img src="${d}" style="width:100%;height:100%;object-fit:cover">`});
+  $('#e_phx',m).onclick=()=>{photo='';$('#e_ph',m).textContent=initials($('#e_n',m).value)};
   const rates=()=>{$('#rates',m).innerHTML=pt==='hourly'?`<label class="f">Soatlik stavka (so‘m)<input class="inp" id="e_r" inputmode="numeric" value="${e.hourly_rate||''}" placeholder="Masalan 15000"></label>`:pt==='daily'?`<label class="f">Kunlik stavka (so‘m)<input class="inp" id="e_r" inputmode="numeric" value="${e.daily_rate||''}" placeholder="Masalan 150000"></label>`:`<label class="f">Oylik maosh (so‘m)<input class="inp" id="e_r" inputmode="numeric" value="${e.monthly_salary||''}" placeholder="Masalan 4000000"></label><div class="xs mut">Ishlangan kunlar bo‘yicha hisoblanadi (oylik ÷ ish kunlari soni)</div>`};rates();
   $$('[data-c]',m).forEach(b=>b.onclick=()=>{color=b.dataset.c;$$('[data-c]',m).forEach(x=>x.style.borderColor=x===b?'#fff':'transparent')});
   $$('[data-pt]',m).forEach(b=>b.onclick=()=>{pt=b.dataset.pt;$$('[data-pt]',m).forEach(x=>x.classList.toggle('on',x===b));rates()});
   $('#e_s',m).onclick=async()=>{const r=+($('#e_r',m).value.replace(/\D/g,''))||0;const pin=$('#e_pin',m).value.trim();
     if(isNew&&!pin)return toast('Xodim uchun PIN kiriting','err');
-    try{await api('save_employee',{employee:{id:e.id,name:$('#e_n',m).value,position:$('#e_p',m).value,phone:$('#e_t',m).value,color,pay_type:pt,hourly_rate:pt==='hourly'?r:e.hourly_rate,daily_rate:pt==='daily'?r:e.daily_rate,monthly_salary:pt==='monthly'?r:e.monthly_salary,bonus_percent:$('#e_b',m).value.trim(),overtime_rate:$('#e_ot',m).value.replace(/\D/g,''),pin:pin||undefined,active:true}});
+    try{await api('save_employee',{employee:{id:e.id,name:$('#e_n',m).value,position:$('#e_p',m).value,phone:$('#e_t',m).value,color,pay_type:pt,hourly_rate:pt==='hourly'?r:e.hourly_rate,daily_rate:pt==='daily'?r:e.daily_rate,monthly_salary:pt==='monthly'?r:e.monthly_salary,bonus_percent:$('#e_b',m).value.trim(),overtime_rate:$('#e_ot',m).value.replace(/\D/g,''),work_start:$('#e_ws',m).value,work_end:$('#e_we',m).value,photo,pin:pin||undefined,active:true}});
       m.remove();toast(isNew?`Qo‘shildi. PIN: ${pin}`:'Saqlandi');S.info=await api('info');render()}catch(er){}};
   $('#e_d',m)?.addEventListener('click',async()=>{if(!(await confirmBox(`${esc(e.name)} ni o‘chirasizmi? (arxivga o‘tadi, tarix saqlanadi)`)))return;await api('delete_employee',{id:e.id});m.remove();toast('O‘chirildi');S.info=await api('info');render()});
  },
@@ -629,7 +638,7 @@ const Admin={
    <div class="help"><b>Hisoblash formulasi:</b><br>Jami = Asosiy haq + Obed puli × ishlagan kunlar + Savdo × bonus% + Bonuslar − Jarimalar − Kechikish jarimasi − Avanslar<br><br>
    • <b>Soatbay</b>: ishlagan soat × soatlik stavka (har soniya hisoblanadi)<br>• <b>Kunbay</b>: ishlagan kunlar × kunlik stavka<br>• <b>Oylik</b>: (oylik maosh ÷ ${c.work_days_per_month}) × ishlagan kunlar<br>• Kechikish: ish ${c.work_start} dan keyin boshlansa hisoblanadi</div>
    <div class="card"><div class="sec-t"><h3>Xodimlar stavkalari</h3><span class="xs mut">tahrirlash uchun bosing</span></div><div class="tbl"><table><thead><tr><th>Xodim</th><th>Turi</th><th>Stavka</th><th>Bonus %</th></tr></thead><tbody>
-    ${this.emps.filter(e=>e.active).map(e=>`<tr data-ed="${e.id}" style="cursor:pointer"><td><div class="row"><div class="av" style="background:${e.color};width:30px;height:30px;border-radius:10px;font-size:11px">${esc(initials(e.name))}</div>${esc(e.name)}</div></td><td>${PAY[e.pay_type]}</td><td><b>${e.pay_type==='hourly'?som(e.hourly_rate)+'/soat':e.pay_type==='daily'?som(e.daily_rate)+'/kun':som(e.monthly_salary)+'/oy'}</b></td><td>${e.bonus_percent??c.bonus_percent}%</td></tr>`).join('')||'<tr><td colspan="4" class="empty">Xodimlar yo‘q</td></tr>'}
+    ${this.emps.filter(e=>e.active).map(e=>`<tr data-ed="${e.id}" style="cursor:pointer"><td><div class="row"><div class="av" style="background:${e.color};width:30px;height:30px;border-radius:10px;font-size:11px">${avc(e)}</div>${esc(e.name)}</div></td><td>${PAY[e.pay_type]}</td><td><b>${e.pay_type==='hourly'?som(e.hourly_rate)+'/soat':e.pay_type==='daily'?som(e.daily_rate)+'/kun':som(e.monthly_salary)+'/oy'}</b></td><td>${e.bonus_percent??c.bonus_percent}%</td></tr>`).join('')||'<tr><td colspan="4" class="empty">Xodimlar yo‘q</td></tr>'}
    </tbody></table></div></div></div>`;
   $('#p_s').onclick=async()=>{try{await api('save_settings',{settings:{bonus_percent:$('#p_b').value,lunch_allowance:$('#p_l').value.replace(/\D/g,''),late_fine:$('#p_f').value.replace(/\D/g,''),work_start:$('#p_ws').value,work_end:$('#p_we').value,work_days_per_month:$('#p_wd').value}});toast('Saqlandi');render()}catch(e){}};
   $$('[data-ed]',v).forEach(r=>r.onclick=()=>this.empForm(this.emps.find(e=>e.id===r.dataset.ed)));
@@ -649,7 +658,7 @@ const Admin={
   const [y,mo]=d.month.split('-').map(Number);const nd=new Date(Date.UTC(y,mo,0)).getUTCDate();
   const labels=[],hours=[],sales=[];for(let i=1;i<=nd;i++){const dt=`${d.month}-${String(i).padStart(2,'0')}`;labels.push(i);hours.push(+d.shifts.filter(x=>x.work_date===dt).reduce((a,x)=>a+((x.end_at?new Date(x.end_at):new Date())-new Date(x.start_at))/3600e3,0).toFixed(1));sales.push(Number(d.sales.find(x=>x.sale_date===dt)?.amount||0))}
   sv.innerHTML=`<div class="stack">
-   <div class="card glow"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row"><div class="av" style="background:${e.color};width:52px;height:52px;border-radius:18px;font-size:18px">${esc(initials(e.name))}</div><div><h3 class="h" style="font-size:17px">${esc(e.name)}</h3><div class="xs mut">${esc(e.position||'Xodim')} • ${PAY[e.pay_type]}</div></div></div>
+   <div class="card glow"><div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row"><div class="av" style="background:${e.color};width:52px;height:52px;border-radius:18px;font-size:18px">${avc(e)}</div><div><h3 class="h" style="font-size:17px">${esc(e.name)}</h3><div class="xs mut">${esc(e.position||'Xodim')} • ${PAY[e.pay_type]}</div></div></div>
     <div class="row"><button class="btn sm" id="pm">‹</button><b>${ymLabel(d.month)}</b><button class="btn sm" id="nm">›</button></div></div></div>
    <div class="g4">
     <div class="card kpi tilt"><div class="ic">📅</div><div class="lbl">Ishlagan kunlar</div><div class="val">${s.days}</div></div>
@@ -1010,7 +1019,7 @@ Object.assign(Emp,{
   const d=S.data;const newT=d.tasks.filter(t=>t.status==='new').length;
   const NAV=[['home','home','Bosh'],['sales','bag','Savdo'],['tasks','task','Vazifa'],['cal','cal','Kalendar'],['rep','file','Hisobot'],['bonus','gift','Bonus'],['ai','ai','AI'],['rules','book','Nizom'],['set','cog','Sozlama']];
   root.innerHTML=`<div class="app emp"><div class="top">
-    <div class="brand">${logoHTML('logo',d.cfg.logo,d.cfg.company_name)}<div style="min-width:0"><div class="nm">${esc(d.cfg.company_name)}</div><div class="sub">${esc(d.emp.name)} • ${esc(d.emp.position||'Xodim')}</div></div></div>
+    <div class="brand">${d.emp.photo?`<div class="logo" style="padding:0"><img src="${d.emp.photo}"></div>`:logoHTML('logo',d.cfg.logo,d.cfg.company_name)}<div style="min-width:0"><div class="nm">${esc(d.cfg.company_name)}</div><div class="sub">${esc(d.emp.name)} • ${esc(d.emp.position||'Xodim')}</div></div></div>
     ${d.open?'<span class="tag in hide-m"><span class="dot live"></span>Ishda</span>':''}
     <button class="bell ${d.unread?'ring':''}" id="bell">${I.bell}${d.unread?`<span class="badge">${d.unread}</span>`:''}</button>
    </div><div class="wrap" id="view"></div>
@@ -1180,7 +1189,7 @@ Object.assign(Admin,{
     <div class="st">${ico('shield','a')}<div><b>3. Xayfsan</b><div class="xs mut">Bir oyda ${c.reprimand_late_count} marta kechiksa — avtomatik xayfsan, xodimga va sizga xabar</div></div></div>
     <div class="st">${ico('ban','r')}<div><b>4. Shartnomani bekor qilish</b><div class="xs mut">${c.termination_after} ta xayfsandan so‘ng — taklif chiqadi, yakuniy qarorni siz qabul qilasiz</div></div></div></div></div>
    <div class="card"><div class="sec-t"><h3>Xodimlar stavkalari</h3><span class="xs mut">tahrirlash uchun bosing</span></div><div class="tbl"><table><thead><tr><th>Xodim</th><th>Turi</th><th>Stavka</th><th>Qo‘sh. soat</th><th>Bonus %</th></tr></thead><tbody>
-    ${this.emps.filter(e=>e.active).map(e=>`<tr data-ed="${e.id}" style="cursor:pointer"><td><div class="row"><div class="av" style="background:${e.color};width:30px;height:30px;border-radius:10px;font-size:11px">${esc(initials(e.name))}</div>${esc(e.name)}</div></td><td>${PAY[e.pay_type]}</td><td><b>${e.pay_type==='hourly'?som(e.hourly_rate)+'/soat':e.pay_type==='daily'?som(e.daily_rate)+'/kun':som(e.monthly_salary)+'/oy'}</b></td><td>${e.overtime_rate!=null?som(e.overtime_rate):c.overtime_rate?som(c.overtime_rate):'stavka'}/soat</td><td>${e.bonus_percent??c.bonus_percent}%</td></tr>`).join('')||'<tr><td colspan="5" class="empty">Xodimlar yo‘q</td></tr>'}
+    ${this.emps.filter(e=>e.active).map(e=>`<tr data-ed="${e.id}" style="cursor:pointer"><td><div class="row"><div class="av" style="background:${e.color};width:30px;height:30px;border-radius:10px;font-size:11px">${avc(e)}</div>${esc(e.name)}</div></td><td>${PAY[e.pay_type]}</td><td><b>${e.pay_type==='hourly'?som(e.hourly_rate)+'/soat':e.pay_type==='daily'?som(e.daily_rate)+'/kun':som(e.monthly_salary)+'/oy'}</b></td><td>${e.overtime_rate!=null?som(e.overtime_rate):c.overtime_rate?som(c.overtime_rate):'stavka'}/soat</td><td>${e.bonus_percent??c.bonus_percent}%</td></tr>`).join('')||'<tr><td colspan="5" class="empty">Xodimlar yo‘q</td></tr>'}
    </tbody></table></div></div></div>`;
   const n=id=>$('#'+id).value.replace(/\s/g,'');
   $('#p_s').onclick=async()=>{try{await api('save_settings',{settings:{work_start:$('#p_ws').value,work_end:$('#p_we').value,work_days_per_month:n('p_wd'),bonus_percent:n('p_b'),lunch_allowance:n('p_l'),late_grace_min:n('p_g'),late_fine:n('p_f'),streak_days:n('p_sd'),streak_percent:n('p_sp'),max_penalty_percent:n('p_mp'),reprimand_late_count:n('p_rc'),termination_after:n('p_ta'),early_min:n('p_em'),early_bonus:n('p_eb'),overtime_rate:n('p_or'),overtime_min:n('p_om')}});toast('Qoidalar saqlandi');render()}catch(e){}};
@@ -1201,7 +1210,7 @@ Object.assign(Admin,{
    </div>
    <div class="card"><div class="sec-t"><h3>${ymLabel(d.month)} — xodimlar intizomi</h3><button class="btn sm" id="arep">${I.plus} Xayfsan berish</button></div><div class="tbl"><table><thead><tr><th>Xodim</th><th>Kechikish</th><th>Daqiqa</th><th>Ketma-ket %</th><th>Jarima</th><th>Erta</th><th>Holat</th></tr></thead><tbody>
     ${d.rows.map(r=>{const rp=r.recs.filter(x=>x.kind==='reprimand'&&x.status==='active').length;const tm=r.recs.find(x=>x.kind==='termination'&&x.status==='pending');const lv=r.sum.lateCount/Math.max(1,d.rules.reprimand_late_count);
-     return `<tr><td><div class="row"><div class="av" style="background:${r.emp.color};width:30px;height:30px;border-radius:10px;font-size:11px">${esc(initials(r.emp.name))}</div><b>${esc(r.emp.name)}</b></div></td><td><div class="row" style="gap:8px"><b class="${r.sum.lateCount?'amb':''}">${r.sum.lateCount}</b><div style="width:60px;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden"><div style="height:100%;width:${Math.min(100,lv*100)}%;background:${lv>=1?'var(--red)':lv>.6?'var(--amb)':'var(--g)'}"></div></div></div></td><td>${r.sum.lateMin}</td><td>${r.sum.streakPct?`<span class="red">${r.sum.streakPct}%</span>`:'—'}</td><td class="red">${fmt(r.sum.finesTotal)}</td><td class="green">${r.sum.earlyCount}</td>
+     return `<tr><td><div class="row"><div class="av" style="background:${r.emp.color};width:30px;height:30px;border-radius:10px;font-size:11px">${avc(r.emp)}</div><b>${esc(r.emp.name)}</b></div></td><td><div class="row" style="gap:8px"><b class="${r.sum.lateCount?'amb':''}">${r.sum.lateCount}</b><div style="width:60px;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden"><div style="height:100%;width:${Math.min(100,lv*100)}%;background:${lv>=1?'var(--red)':lv>.6?'var(--amb)':'var(--g)'}"></div></div></div></td><td>${r.sum.lateMin}</td><td>${r.sum.streakPct?`<span class="red">${r.sum.streakPct}%</span>`:'—'}</td><td class="red">${fmt(r.sum.finesTotal)}</td><td class="green">${r.sum.earlyCount}</td>
      <td>${tm?'<span class="tag abs">Bekor qilish taklifi</span>':rp?`<span class="tag warn">${rp} xayfsan</span>`:'<span class="tag in">Yaxshi</span>'}</td></tr>`}).join('')}
    </tbody></table></div></div>
    <div class="card"><div class="sec-t"><h3 class="h3i">${ico('shield','a','sm')}Xayfsanlar va qarorlar tarixi</h3></div><div class="list">${all.length?all.map(x=>`<div class="it">${ico(x.kind==='termination'?'ban':'alert',x.kind==='termination'?'r':'a','sm')}<div class="grow"><b>${esc(x.emp.name)}</b> — ${x.kind==='termination'?'Shartnomani bekor qilish':'Xayfsan'} <span class="tag ${x.status==='pending'?'warn':x.status==='confirmed'?'abs':'warn'}">${{active:'faol',pending:'kutilmoqda',confirmed:'tasdiqlangan'}[x.status]}</span><div class="xs mut" style="margin-top:3px">${dmy(tdate(new Date(x.created_at)))} • ${esc(x.reason||'')} ${x.auto?'(avtomatik)':'(rahbar)'}</div></div>${x.status==='active'?`<button class="btn sm" data-dc="${x.id}" data-op="cancel">Bekor qilish</button>`:''}</div>`).join(''):'<div class="empty">Xayfsanlar yo‘q 👏</div>'}</div></div>
@@ -1236,7 +1245,7 @@ Object.assign(Admin,{
    <p class="xs mut" style="margin:8px 0 12px;line-height:1.6">Bu yerga kompaniya haqida bilimlar qo‘shing (mahsulotlar, narxlar, ish tartibi, mijozlar bilan muomala...). <b>Umumiy</b> — xodimlarning AI si ham biladi, <b>Faqat rahbar</b> — faqat sizning AI ingiz. AI suhbat davomida muhim narsalarni o‘zi ham eslab qoladi.</p>
    <textarea class="inp" id="memc" rows="2" placeholder="Masalan: Do‘konimizda eng ko‘p sotiladigan atir — ..."></textarea>
    <div class="row" style="margin-top:8px;gap:8px"><select class="inp" id="mems" style="width:auto"><option value="global">Umumiy</option><option value="admin">Faqat rahbar</option></select><button class="btn pri sm" id="memadd">${I.plus} Qo‘shish</button></div>
-   <div class="list" style="margin-top:10px">${list.map(m=>`<div class="it">${ico(m.source==='ai'?'ai':'book',m.source==='ai'?'g':'w','sm')}<div class="grow"><div class="sm" style="line-height:1.5">${esc(m.content)}</div><div class="xs mut">${m.scope==='global'?'Umumiy':m.scope==='admin'?'Faqat rahbar':'Xodim: '+esc(name(m.employee_id))} • ${m.source==='ai'?'AI eslab qoldi':'Rahbar qo‘shdi'} • ${dmy(tdate(new Date(m.created_at)))}</div></div><button class="btn sm" data-md="${m.id}">${I.trash.replace('<svg','<svg width="16" height="16"')}</button></div>`).join('')||'<div class="empty">Xotira bo‘sh</div>'}</div></div>`;
+   <div class="list" style="margin-top:10px">${list.map(m=>`<div class="it">${ico(m.source==='ai'?'ai':m.source==='tizim'?'spark':'book',m.source==='ai'||m.source==='tizim'?'g':'w','sm')}<div class="grow"><div class="sm" style="line-height:1.5">${esc(m.content)}</div><div class="xs mut">${m.scope==='global'?'Umumiy':m.scope==='admin'?'Faqat rahbar':'Xodim: '+esc(name(m.employee_id))} • ${m.source==='ai'?'AI eslab qoldi':m.source==='tizim'?'Ilova qo‘llanmasi':'Rahbar qo‘shdi'} • ${dmy(tdate(new Date(m.created_at)))}</div></div><button class="btn sm" data-md="${m.id}">${I.trash.replace('<svg','<svg width="16" height="16"')}</button></div>`).join('')||'<div class="empty">Xotira bo‘sh</div>'}</div></div>`;
   $('#memadd').onclick=async()=>{try{await api('ai_memory_add',{content:$('#memc').value,scope:$('#mems').value});toast('Xotiraga qo‘shildi');this.aiMem()}catch(e){}};
   $$('[data-md]',box).forEach(b=>b.onclick=async()=>{await api('ai_memory_delete',{id:b.dataset.md});this.aiMem()});
  },
