@@ -839,7 +839,7 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
     const row: any = {};
     const nums = ["shop_radius", "bonus_percent", "lunch_allowance", "late_fine", "work_days_per_month", "report_hour", "late_grace_min", "streak_days", "streak_percent", "max_penalty_percent", "reprimand_late_count", "termination_after", "early_min", "early_bonus", "overtime_rate", "overtime_min"];
     for (const k of nums) if (c[k] !== undefined && c[k] !== "") row[k] = Number(c[k]);
-    for (const k of ["company_name", "admin_name", "work_start", "work_end", "boss_chat_id", "ai_model"]) if (c[k] !== undefined) row[k] = String(c[k]).trim();
+    for (const k of ["company_name", "admin_name", "work_start", "work_end", "ai_model"]) if (c[k] !== undefined) row[k] = String(c[k]).trim();
     if (c.rules_text !== undefined) row.rules_text = String(c.rules_text).slice(0, 30000);
     if (c.ai_key) row.ai_key = String(c.ai_key).trim();
     if (c.clear_ai) row.ai_key = null;
@@ -864,18 +864,23 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
     if (!tokenV) fail("Avval bot tokenini kiriting");
     const me = await (await fetch(`https://api.telegram.org/bot${tokenV}/getMe`)).json();
     if (!me.ok) fail("Bot token noto'g'ri");
+    // maxfiy ulash kodi: faqat shu kod bilan /start bosgan odam rahbar sifatida ulanadi
+    const code = (await sha("tglink:" + (s.cron_secret || "dv"))).slice(0, 12);
+    if (body.step === "link") return { bot: me.result.username, link: `https://t.me/${me.result.username}?start=${code}` };
     await fetch(`https://api.telegram.org/bot${tokenV}/deleteWebhook`);
     const up = await (await fetch(`https://api.telegram.org/bot${tokenV}/getUpdates?limit=100`)).json();
-    const msgs = (up.result || []).map((u: any) => u.message || u.my_chat_member || u.channel_post).filter(Boolean);
-    const last = msgs[msgs.length - 1];
-    const chat = last?.chat;
-    const row: any = { bot_token: tokenV };
-    if (chat) row.boss_chat_id = String(chat.id);
+    const ups = (up.result || []) as any[];
+    const mine = ups.filter((u) => u.message && u.message.chat?.type === "private" && String(u.message.text || "").trim() === `/start ${code}`);
+    const hit = mine[mine.length - 1];
+    if (ups.length) await fetch(`https://api.telegram.org/bot${tokenV}/getUpdates?offset=${ups[ups.length - 1].update_id + 1}&limit=1`);
+    if (!hit) fail("Tasdiq topilmadi. Avval «1. Botni ochish» tugmasini bosing, Telegramda START ni bosing, keyin «2. Ulash va tekshirish» ni bosing");
+    const chat = hit.message.chat;
+    const row: any = { bot_token: tokenV, boss_chat_id: String(chat.id) };
     await q(db.from("dv_settings").update(row).eq("id", 1));
-    if (!chat) return { bot: me.result.username, found: false };
     const s2 = { ...s, ...row };
-    await tgMsg(s2, `✅ <b>${esc(s.company_name)}</b> davomat tizimi ulandi!\nEndi xodimlar hisobotlari shu yerga keladi.`);
-    return { bot: me.result.username, found: true, chat_name: chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(" ") };
+    await tgMsg(s2, `✅ <b>${esc(s.company_name)}</b> davomat tizimi ulandi!\nEndi barcha hisobotlar faqat shu chatga keladi. Botga boshqa odam /start bossa ham unga hech narsa yuborilmaydi.`);
+    await log(null, s.admin_name || "Rahbar", "Telegram bot ulandi", [chat.first_name, chat.last_name].filter(Boolean).join(" ") + (chat.username ? ` (@${chat.username})` : ""));
+    return { bot: me.result.username, found: true, chat_name: [chat.first_name, chat.last_name].filter(Boolean).join(" ") + (chat.username ? ` @${chat.username}` : "") };
   },
   async tg_test({ s }) {
     const r = await tgMsg(s, `🔔 Sinov xabari — ${esc(s.company_name)}\nBot to'g'ri ishlayapti ✅`);
