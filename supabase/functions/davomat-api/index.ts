@@ -203,6 +203,33 @@ function summarize(e: any, s0: any, shifts: any[], sales: any[], adjs: any[]) {
   };
 }
 
+
+// Telegram uchun ish haqi bloki: 7% savdo ulushi ASOSIY ish haqiga kiradi, BONUS = faqat erta kelish (+ rahbar bonusi)
+function payBlock(sm: any, e: any, s: any) {
+  const pct = Number(e.bonus_percent ?? s.bonus_percent);
+  const main = sm.base + sm.overtimePay + sm.salesBonus;
+  const early = sm.bonusItems.filter((b: any) => b.kind === "early").reduce((a: number, b: any) => a + b.amount, 0);
+  const manual = sm.bonusItems.filter((b: any) => b.kind !== "early").reduce((a: number, b: any) => a + b.amount, 0);
+  const rate = e.pay_type === "hourly" ? ` (${fmt(Number(e.hourly_rate))}/soat)` : "";
+  let t = `💼 <b>Asosiy ish haqi: ${fmt(main)} so'm</b>\n   • Ish soati: ${dur(sm.regHours * 3600e3)}${rate} — ${fmt(sm.base)}`;
+  if (sm.otHours > 0.01) t += `\n   • Qo'shimcha ish: ${dur(sm.otHours * 3600e3)} (${fmt(sm.otRate)}/soat) — ${fmt(sm.overtimePay)}`;
+  t += `\n   • Savdodan ${pct}%: ${fmt(sm.salesSum)} × ${pct}% — ${fmt(sm.salesBonus)}`;
+  if (early || manual || sm.lunch) {
+    t += `\n🎁 <b>Bonus: ${fmt(early + manual + sm.lunch)} so'm</b>`;
+    if (early) t += `\n   • Erta kelish: ${fmt(early)}`;
+    if (manual) t += `\n   • Rahbar bonusi: ${fmt(manual)}`;
+    if (sm.lunch) t += `\n   • Obed: ${fmt(sm.lunch)}`;
+  }
+  const minus = sm.finesTotal + sm.advances + (sm.lunchAdv || 0);
+  if (minus) {
+    t += `\n🔻 <b>Ushlab qolinadi: ${fmt(minus)} so'm</b>`;
+    if (sm.finesTotal) t += `\n   • Jarima: ${fmt(sm.finesTotal)}`;
+    if (sm.advances) t += `\n   • Avans: ${fmt(sm.advances)}`;
+    if (sm.lunchAdv) t += `\n   • Obed puli (oldindan): ${fmt(sm.lunchAdv)}`;
+  }
+  return t;
+}
+
 async function notify(employee_id: string, kind: string, title: string, body = "", ref_id: string | null = null) {
   await db.from("dv_notifications").insert({ employee_id, kind, title, body, ref_id });
 }
@@ -282,10 +309,8 @@ async function buildDailyReport(s: any, date: string) {
     const bn = brOf(s, e)?.name;
     text += `👤 <b>${esc(e.name)}</b>${bn ? ` • ${esc(bn)}` : ""}${loc}\n🕘 ${thm(first.start_at)} → ${out} (${dur(sm.hours * 3600e3)})` +
       (first.late_min > 0 ? `\n⏰ ${first.late_min} daq kechikdi` : "") +
-      `\n💰 Savdo: ${fmt(sm.salesSum)} so'm | Bonus: ${fmt(sm.salesBonus)}` +
-      (sm.bonusTotal - sm.salesBonus ? `\n🎁 Qo'shimcha bonus: ${fmt(sm.bonusTotal - sm.salesBonus)}` : "") +
-      (sm.finesTotal ? `\n🔻 Jarima: ${fmt(sm.finesTotal)}` : "") +
-      `\n💵 Kunlik ish haqi: <b>${fmt(sm.total)} so'm</b>\n\n`;
+      `\n🛍 Savdo: ${fmt(sm.salesSum)} so'm\n` + payBlock(sm, e, s) +
+      `\n💵 Qo'lga tegadi: <b>${fmt(sm.total)} so'm</b>\n\n`;
   }
   text += `━━━━━━━━━━━━\n👥 Kelganlar: ${came}/${emps.length}\n🛍 Jami savdo: <b>${fmt(tSales)} so'm</b>\n💵 Jami ish haqi: <b>${fmt(tPay)} so'm</b>`;
   return text;
@@ -439,7 +464,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     const sm = summarize(emp, s, shifts, sales, adjs);
     const isOt = open.kind === "overtime";
     await log(emp.id, emp.name, isOt ? "Qo'shimcha ishni tugatdi" : "Ishdan ketdi", `${thm(now)} • ${dur(ms)}`);
-    bg(tgMsg(s, `🔴 <b>${esc(emp.name)}</b> ${isOt ? "qo'shimcha ishni tugatdi" : "ishdan ketdi"}${s.branch_name ? ` (${esc(s.branch_name)})` : ""}\n🕘 ${thm(open.start_at)} → ${thm(now)} (${dur(ms)})${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}\n💵 Bugungi ish haqi: <b>${fmt(sm.total)} so'm</b>`));
+    bg(tgMsg(s, `🔴 <b>${esc(emp.name)}</b> ${isOt ? "qo'shimcha ishni tugatdi" : "ishdan ketdi"}${s.branch_name ? ` (${esc(s.branch_name)})` : ""}\n🕘 ${thm(open.start_at)} → ${thm(now)} (${dur(ms)})${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}\n🛍 Savdo: ${fmt(sm.salesSum)} so'm\n${payBlock(sm, emp, s)}\n💵 Bugun qo'lga tegadi: <b>${fmt(sm.total)} so'm</b>`));
     return { worked_ms: ms, today_sum: sm };
   },
   async save_sale({ body, s, emp }) {
@@ -459,11 +484,8 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     const first = shifts[0], lastS = shifts[shifts.length - 1];
     let text = `📝 <b>${esc(emp.name)}</b> — kunlik hisobot\n📅 ${dmy(today)}\n\n`;
     text += first ? `🕘 ${thm(first.start_at)} → ${lastS.end_at ? thm(lastS.end_at) : "hali ishda"}\n⏱ Ishlagan: ${dur(sm.hours * 3600e3)}\n` : "🕘 Bugun ishga kelish belgilanmagan\n";
-    text += `🛍 Savdo: <b>${fmt(sm.salesSum)} so'm</b>\n🎯 Bonus (${Number(emp.bonus_percent ?? s.bonus_percent)}%): ${fmt(sm.salesBonus)} so'm\n`;
-    if (sm.bonusTotal - sm.salesBonus) text += `🎁 Qo'shimcha bonus: ${fmt(sm.bonusTotal - sm.salesBonus)}\n`;
-    if (sm.otHours > 0.01) text += `⏱ Qo'shimcha ish: ${dur(sm.otHours * 3600e3)} — ${fmt(sm.overtimePay)} so'm\n`;
-    if (sm.finesTotal) text += `🔻 Jarima: ${fmt(sm.finesTotal)}\n`;
-    text += `💵 Bugungi ish haqi: <b>${fmt(sm.total)} so'm</b>`;
+    text += `🛍 Savdo: <b>${fmt(sm.salesSum)} so'm</b>\n` + payBlock(sm, emp, s) + "\n";
+    text += `💵 Bugun qo'lga tegadi: <b>${fmt(sm.total)} so'm</b>`;
     if (body.comment) text += `\n\n💬 ${esc(String(body.comment).slice(0, 800))}`;
     const r = await tgMsg(s, text);
     await log(emp.id, emp.name, "Kunlik hisobot yubordi", r.ok ? "Telegram ✓" : "Yuborilmadi");
@@ -970,7 +992,7 @@ function findEmp(D: any, m: string) {
 }
 function empCard(p: any, s: any) {
   const sm = p.sm;
-  return `**${p.e.name}** — ${ymUz(monthRange().ym)}\n• Ish vaqti: ${p.es.work_start}–${p.es.work_end}\n• Ishlagan: ${sm.days} kun, ${hrs(sm.hours)} (qo'shimcha: ${hrs(sm.otHours)})\n• Savdo: ${sm2(sm.salesSum)}, savdo bonusi: ${sm2(sm.salesBonus)}\n• Kechikish: ${sm.lateCount} marta (${sm.lateMin} daq), erta kelish: ${sm.earlyCount}\n• Bonuslar: ${sm2(sm.bonusTotal)}, jarimalar: ${sm2(sm.finesTotal)}, avans: ${sm2(sm.advances)}\n• Qo'lga tegadi: **${sm2(sm.total)}**\n• Bugun: ${p.tsh.length ? p.tsh.map((x: any) => `${thm(x.start_at)}–${x.end_at ? thm(x.end_at) : "hozir ishda"}`).join(", ") : "kelmagan"}`;
+  return `**${p.e.name}** — ${ymUz(monthRange().ym)}\n• Ish vaqti: ${p.es.work_start}–${p.es.work_end}\n• Ishlagan: ${sm.days} kun, ${hrs(sm.hours)} (qo'shimcha: ${hrs(sm.otHours)})\n• Savdo: ${sm2(sm.salesSum)}, savdodan ulush (asosiy haqqa kiradi): ${sm2(sm.salesBonus)}\n• Kechikish: ${sm.lateCount} marta (${sm.lateMin} daq), erta kelish: ${sm.earlyCount}\n• Bonus (erta kelish va boshqa): ${sm2(sm.bonusTotal - sm.salesBonus)}, jarimalar: ${sm2(sm.finesTotal)}, avans: ${sm2(sm.advances)}\n• Qo'lga tegadi: **${sm2(sm.total)}**\n• Bugun: ${p.tsh.length ? p.tsh.map((x: any) => `${thm(x.start_at)}–${x.end_at ? thm(x.end_at) : "hozir ishda"}`).join(", ") : "kelmagan"}`;
 }
 function localAdmin(s: any, D: any, msg: string) {
   const m = low(msg), P = D.per;
@@ -1003,11 +1025,11 @@ function localAdmin(s: any, D: any, msg: string) {
   }
   if (has("bonus", "rag'bat")) {
     const r = [...P].sort((a: any, b: any) => b.sm.bonusTotal - a.sm.bonusTotal);
-    return `**Bonuslar — ${ymUz(D.ym)}:**\n${r.map((x: any) => `• ${x.e.name} — ${sm2(x.sm.bonusTotal)} (savdo ${sm2(x.sm.salesBonus)}, erta kelish ${x.sm.earlyCount} marta)`).join("\n")}`;
+    return `Eslatma: savdodan 7% ulush asosiy ish haqiga kiradi, bonus emas.\n**Bonuslar — ${ymUz(D.ym)}:**\n${r.map((x: any) => `• ${x.e.name} — ${sm2(x.sm.bonusTotal - x.sm.salesBonus)} (erta kelish ${x.sm.earlyCount} marta)`).join("\n")}`;
   }
   if (has("qo'shimcha", "ortiqcha", "overtime")) return `**Qo'shimcha ish soati — ${ymUz(D.ym)}:**\n${P.map((x: any) => `• ${x.e.name} — ${hrs(x.sm.otHours)}, ${sm2(x.sm.overtimePay)}`).join("\n")}`;
   if (has("oylik", "ish haqi", "maosh", "fond", "to'la", "pul", "qancha")) {
-    return `**Ish haqi — ${ymUz(D.ym)} (hozirgacha):**\n${P.map((x: any) => `• ${x.e.name}: asosiy ${sm2(x.sm.base + x.sm.lunch)} + qo'sh. ${sm2(x.sm.overtimePay)} + bonus ${sm2(x.sm.bonusTotal)} − jarima ${sm2(x.sm.finesTotal)} − avans ${sm2(x.sm.advances)}${x.sm.lunchAdv ? ` − obed ${sm2(x.sm.lunchAdv)}` : ""} = **${sm2(x.sm.total)}**`).join("\n")}\n\nJami fond: **${sm2(P.reduce((a: number, x: any) => a + x.sm.total, 0))}**`;
+    return `**Ish haqi — ${ymUz(D.ym)} (hozirgacha):**\n${P.map((x: any) => `• ${x.e.name}: asosiy ${sm2(x.sm.base + x.sm.overtimePay + x.sm.salesBonus)} (soat + qo'sh. ish + savdo ${Number(x.e.bonus_percent ?? s.bonus_percent)}%) + bonus ${sm2(x.sm.bonusTotal - x.sm.salesBonus + x.sm.lunch)} − jarima ${sm2(x.sm.finesTotal)} − avans ${sm2(x.sm.advances)}${x.sm.lunchAdv ? ` − obed ${sm2(x.sm.lunchAdv)}` : ""} = **${sm2(x.sm.total)}**`).join("\n")}\n\nJami fond: **${sm2(P.reduce((a: number, x: any) => a + x.sm.total, 0))}**`;
   }
   if (has("vazifa", "topshiriq")) {
     const T = D.tasks, name = (id: string) => P.find((x: any) => x.e.id === id)?.e.name || "";
@@ -1032,13 +1054,13 @@ function localEmp(s: any, D: any, msg: string) {
   if (has("jarima")) return sm.fineItems.length ? `**Jarimalaringiz — ${ymUz(monthRange().ym)}:** jami ${sm2(sm.finesTotal)}\n${sm.fineItems.map(fineLine).join("\n")}` : "Bu oy sizda jarima yo'q 👏";
   if (has("kechik")) return `Bu oy ${sm.lateCount} marta kechikdingiz (jami ${sm.lateMin} daqiqa).${D.streak ? ` Hozir ketma-ket ${D.streak} kun.` : ""}\nQoidalar: ${s.late_grace_min}+ daqiqa kechikish — ${sm2(Number(s.late_fine))}; ketma-ket ${s.streak_days} kun — oylikning ${s.streak_percent}%; oyiga ${s.reprimand_late_count} marta — xayfsan.\nIsh vaqtingiz: ${D.es.work_start}–${D.es.work_end}.`;
   if (has("ko'proq bonus", "qanday qilib", "maslahat", "tavsiya")) return `**Ko'proq daromad uchun:**\n• ${s.early_min} daqiqa erta keling — har safar ${sm2(Number(s.early_bonus))} bonus\n• Savdoni oshiring — har 1 000 000 so'm savdodan ${sm2(10000 * Number(D.e.bonus_percent ?? s.bonus_percent))} bonus\n• Kechikmang — har kechikish ${sm2(Number(s.late_fine))} jarima\n• Ish vaqtidan tashqari ishlasangiz qo'shimcha soat haqi olasiz\n• Vazifalarni o'z vaqtida bajaring — rahbar bonus berishi mumkin`;
-  if (has("bonus")) return `**Bonuslaringiz — ${ymUz(monthRange().ym)}:** jami ${sm2(sm.bonusTotal)}\n• Savdo bonusi: ${sm2(sm.salesBonus)} (${sm2(sm.salesSum)} savdodan)\n${sm.bonusItems.map((b: any) => `• ${dmy(b.date)} — ${sm2(b.amount)}: ${b.reason}`).join("\n")}`;
+  if (has("bonus")) return `**Bonuslaringiz — ${ymUz(monthRange().ym)}:** jami ${sm2(sm.bonusTotal - sm.salesBonus)}\n(Savdodan ${Number(D.e.bonus_percent ?? s.bonus_percent)}% ulush — ${sm2(sm.salesBonus)} — bonus emas, asosiy ish haqingizga kiradi)\n${sm.bonusItems.map((b: any) => `• ${dmy(b.date)} — ${sm2(b.amount)}: ${b.reason}`).join("\n")}`;
   if (has("vazifa", "topshiriq")) return D.tasks.length ? `**Vazifalaringiz:**\n${D.tasks.slice(0, 10).map((t: any) => `• «${t.title}» — ${t.status === "new" ? "tasdiqlanmagan ⚠️" : t.status === "accepted" ? "bajarilmoqda" : "bajarildi ✅"}${t.due_at ? `, muddat ${dmy(tdate(new Date(t.due_at)))}` : ""}`).join("\n")}` : "Hozircha vazifangiz yo'q.";
-  if (has("nizom", "qoida")) return `**Asosiy qoidalar:**\n• Ish vaqtingiz: ${D.es.work_start}–${D.es.work_end}\n• ${s.late_grace_min}+ daqiqa kechikish — ${sm2(Number(s.late_fine))} jarima\n• Ketma-ket ${s.streak_days} kun kechikish — oylikning ${s.streak_percent}% (oyiga ${s.max_penalty_percent}% gacha)\n• Oyiga ${s.reprimand_late_count} marta kechikish — xayfsan; ${s.termination_after} xayfsan — shartnoma bekor qilinishi mumkin\n• ${s.early_min} daqiqa erta kelish — ${sm2(Number(s.early_bonus))} bonus\n• Savdo bonusi: ${Number(D.e.bonus_percent ?? s.bonus_percent)}%\nTo'liq matn — «Nizom» bo'limida.`;
+  if (has("nizom", "qoida")) return `**Asosiy qoidalar:**\n• Ish vaqtingiz: ${D.es.work_start}–${D.es.work_end}\n• ${s.late_grace_min}+ daqiqa kechikish — ${sm2(Number(s.late_fine))} jarima\n• Ketma-ket ${s.streak_days} kun kechikish — oylikning ${s.streak_percent}% (oyiga ${s.max_penalty_percent}% gacha)\n• Oyiga ${s.reprimand_late_count} marta kechikish — xayfsan; ${s.termination_after} xayfsan — shartnoma bekor qilinishi mumkin\n• ${s.early_min} daqiqa erta kelish — ${sm2(Number(s.early_bonus))} bonus\n• Savdodan ${Number(D.e.bonus_percent ?? s.bonus_percent)}% — asosiy ish haqiga kiradi\nTo'liq matn — «Nizom» bo'limida.`;
   if (has("ish vaqt", "soat nechada", "qachon kel")) return `Ish vaqtingiz: **${D.es.work_start}–${D.es.work_end}**.`;
   if (has("qo'shimcha", "ortiqcha")) return `Bu oy qo'shimcha ish: ${hrs(sm.otHours)} — ${sm2(sm.overtimePay)}${sm.otRate ? ` (${sm2(sm.otRate)}/soat)` : ""}.`;
   if (has("bugun")) return D.tsh.length ? `Bugun: ${D.tsh.map((x: any) => `${thm(x.start_at)}–${x.end_at ? thm(x.end_at) : "hozir ishdasiz"}`).join(", ")}\nIshlagan: ${hrs(D.tsm.hours)}, savdo: ${sm2(D.tsm.salesSum)}, hisoblangan: **${sm2(D.tsm.total)}**` : "Bugun hali «Ishga keldim» bosmagansiz.";
-  if (has("oylik", "ish haqi", "maosh", "qancha", "pul", "hisob")) return `**Ish haqingiz — ${ymUz(monthRange().ym)} (hozirgacha):**\n• Ishlagan: ${sm.days} kun, ${hrs(sm.hours)}\n• Asosiy haq: ${sm2(sm.base)}${sm.lunch ? ` + obed ${sm2(sm.lunch)}` : ""}\n• Qo'shimcha soat: ${sm2(sm.overtimePay)}\n• Bonuslar: +${sm2(sm.bonusTotal)}\n• Jarimalar: −${sm2(sm.finesTotal)}${sm.advances ? `\n• Avans: −${sm2(sm.advances)}` : ""}${sm.lunchAdv ? `\n• Obed puli (oldindan olingan): −${sm2(sm.lunchAdv)}` : ""}\n• **Qo'lga tegadi: ${sm2(sm.total)}**`;
+  if (has("oylik", "ish haqi", "maosh", "qancha", "pul", "hisob")) return `**Ish haqingiz — ${ymUz(monthRange().ym)} (hozirgacha):**\n• Ishlagan: ${sm.days} kun, ${hrs(sm.hours)}\n• **Asosiy ish haqi: ${sm2(sm.base + sm.overtimePay + sm.salesBonus)}**\n   – ish soati: ${sm2(sm.base)}\n   – qo'shimcha ish: ${sm2(sm.overtimePay)}\n   – savdodan ${Number(D.e.bonus_percent ?? s.bonus_percent)}%: ${sm2(sm.salesBonus)}\n• Bonus (erta kelish va boshqa): +${sm2(sm.bonusTotal - sm.salesBonus + sm.lunch)}\n• Jarimalar: −${sm2(sm.finesTotal)}${sm.advances ? `\n• Avans: −${sm2(sm.advances)}` : ""}${sm.lunchAdv ? `\n• Obed puli (oldindan olingan): −${sm2(sm.lunchAdv)}` : ""}\n• **Qo'lga tegadi: ${sm2(sm.total)}**`;
   const ins = empInsights(s, D);
   return `**Siz haqingizda tahlil:**\n${ins.map((i: any) => "• " + i.t).join("\n")}\n\nMendan so'rashingiz mumkin: «oyligim qancha», «jarimalarim», «bonuslarim», «kechikishlarim», «vazifalarim», «bugun», «qoidalar», «qanday qilib ko'proq bonus olaman», «rasm qanday qo'yaman».`;
 }
@@ -1051,8 +1073,8 @@ async function aiHistory(owner: string) {
 function compactSum(sm: any) {
   return {
     ishlagan_kunlar: sm.days, kunlar: sm.dates, jami_soat: +sm.hours.toFixed(2), asosiy_soat: +sm.regHours.toFixed(2), qoshimcha_soat: +sm.otHours.toFixed(2),
-    asosiy_haq: Math.round(sm.base), qoshimcha_haq: Math.round(sm.overtimePay), obed: Math.round(sm.lunch), savdo: Math.round(sm.salesSum), savdo_bonusi: Math.round(sm.salesBonus),
-    erta_kelish: sm.earlyCount, kechikish_soni: sm.lateCount, kechikish_daqiqa: sm.lateMin, jami_bonus: Math.round(sm.bonusTotal), jami_jarima: Math.round(sm.finesTotal),
+    asosiy_haq: Math.round(sm.base), qoshimcha_haq: Math.round(sm.overtimePay), obed: Math.round(sm.lunch), savdo: Math.round(sm.salesSum), savdodan_ulush_asosiy_haqqa_kiradi: Math.round(sm.salesBonus),
+    erta_kelish: sm.earlyCount, kechikish_soni: sm.lateCount, kechikish_daqiqa: sm.lateMin, bonus_erta_kelish_va_rahbar: Math.round(sm.bonusTotal - sm.salesBonus), jami_jarima: Math.round(sm.finesTotal),
     avans: Math.round(sm.advances), obed_puli_oldindan: Math.round(sm.lunchAdv || 0), jarimalar: sm.fineItems.map((f: any) => `${f.date}: ${fmt(f.amount)} — ${f.reason}`),
     bonuslar: sm.bonusItems.map((f: any) => `${f.date}: ${fmt(f.amount)} — ${f.reason}`), yalpi: Math.round(sm.gross), qolga_tegadi: Math.round(sm.total),
   };

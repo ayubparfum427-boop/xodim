@@ -286,7 +286,7 @@ function paySummaryRows(s){return `
   <div class="list">
    <div class="it"><div class="grow">Asosiy ish haqi</div><b>${som(s.base)}</b></div>
    ${s.lunch?`<div class="it"><div class="grow">Obed puli (${s.days} kun)</div><b>${som(s.lunch)}</b></div>`:''}
-   <div class="it"><div class="grow">Savdo bonusi</div><b class="green">+${som(s.salesBonus)}</b></div>
+   <div class="it"><div class="grow">Savdodan ulush (asosiy haq)</div><b class="green">+${som(s.salesBonus)}</b></div>
    ${s.bonus?`<div class="it"><div class="grow">Qo‘shimcha bonus</div><b class="green">+${som(s.bonus)}</b></div>`:''}
    ${s.fines?`<div class="it"><div class="grow">Jarimalar</div><b class="red">−${som(s.fines)}</b></div>`:''}
    ${s.lateFines?`<div class="it"><div class="grow">Kechikish jarimasi (${s.lateCount} marta)</div><b class="red">−${som(s.lateFines)}</b></div>`:''}
@@ -405,7 +405,7 @@ const Emp={month:null,
    </div>
    <div class="g2">
     <div class="card kpi tilt"><div class="ic">💰</div><div class="lbl">Bugungi savdo</div><div class="val" data-count="${ts.salesSum}">0</div></div>
-    <div class="card kpi tilt"><div class="ic">🎯</div><div class="lbl">Bonus (${d.cfg.bonus_percent}%)</div><div class="val green" data-count="${ts.salesBonus}">0</div></div>
+    <div class="card kpi tilt"><div class="ic">🎯</div><div class="lbl">Savdodan ${d.cfg.bonus_percent}% (asosiy haq)</div><div class="val green" data-count="${ts.salesBonus}">0</div></div>
     <div class="card kpi tilt"><div class="ic">📅</div><div class="lbl">Bu oy ishlagan</div><div class="val">${ms.days} kun</div><div class="xs mut">${hrs(ms.hours)}</div></div>
     <div class="card kpi tilt"><div class="ic">💵</div><div class="lbl">Oylik hisob</div><div class="val green" data-count="${ms.total}">0</div><div class="xs mut">${rateTxt}</div></div>
    </div>
@@ -465,7 +465,7 @@ const Emp={month:null,
     </div>
     <input class="inp" id="snote" placeholder="Izoh (ixtiyoriy)" value="${esc(cur?.note||'')}" style="margin-bottom:12px">
     <button class="btn pri full" id="ssave">${cur?'Yangilash':'Saqlash'}</button>
-    ${cur?`<p class="xs mut" style="margin-top:10px;text-align:center">Bugun kiritilgan: ${som(cur.amount)} • bonus ${som(cur.bonus)}. O‘zgartirsangiz rahbar ko‘radi.</p>`:''}
+    ${cur?`<p class="xs mut" style="margin-top:10px;text-align:center">Bugun kiritilgan: ${som(cur.amount)} • asosiy haqqa +${som(cur.bonus)}. O‘zgartirsangiz rahbar ko‘radi.</p>`:''}
    </div>
    <div class="card"><div class="sec-t"><h3>${ymLabel(d.month)} savdolari</h3><b class="green">${som(d.month_sum.salesSum)}</b></div>
     <div class="chartbox" style="height:180px;margin:10px 0"><canvas id="cs"></canvas></div>
@@ -474,7 +474,7 @@ const Emp={month:null,
   const amt=$('#amt'),bp=$('#bprev');
   const upd=()=>{const n=+amt.value.replace(/\D/g,'')||0;amt.value=n?fmt(n):'';bp.textContent=fmt(n*pct/100)};
   amt.oninput=upd;upd();
-  $('#ssave').onclick=async()=>{const n=+amt.value.replace(/\D/g,'')||0;try{const r=await api('save_sale',{amount:n,note:$('#snote').value});vib(30);toast(`Saqlandi! Bonus: ${som(r.bonus)}`);this.refresh()}catch(e){}};
+  $('#ssave').onclick=async()=>{const n=+amt.value.replace(/\D/g,'')||0;try{const r=await api('save_sale',{amount:n,note:$('#snote').value});vib(30);toast(`Saqlandi! Asosiy haqqa: +${som(r.bonus)}`);this.refresh()}catch(e){}};
   mkChart('cs',{type:'bar',data:{labels:d.sales.map(s=>s.sale_date.slice(8)),datasets:[{data:d.sales.map(s=>Number(s.amount)),backgroundColor:grad('cs'),borderRadius:6}]},options:chartOpts()});
  },
  cal(v,d){
@@ -524,13 +524,13 @@ const Emp={month:null,
   const ms=d.month_sum;const L={bonus:['🎁','Bonus','green','+'],fine:['🔻','Jarima','red','−'],advance:['💸','Avans','amb','−']};
   v.innerHTML=`<div class="stack fadein">
    <div class="g3">
-    <div class="card kpi tilt"><div class="ic">🎯</div><div class="lbl">Savdo bonusi</div><div class="val green" data-count="${ms.salesBonus}">0</div></div>
+    <div class="card kpi tilt"><div class="ic">🎯</div><div class="lbl">Savdodan ulush (asosiy haq)</div><div class="val green" data-count="${ms.salesBonus}">0</div></div>
     <div class="card kpi tilt"><div class="ic">🎁</div><div class="lbl">Bonuslar</div><div class="val green" data-count="${ms.bonus}">0</div></div>
     <div class="card kpi tilt"><div class="ic" style="background:rgba(244,63,94,.14);color:#fda4af">🔻</div><div class="lbl">Jarimalar</div><div class="val red" data-count="${ms.fines+ms.lateFines}">0</div></div>
    </div>
    <div class="card"><div class="sec-t"><h3>${ymLabel(d.month)}</h3><span class="xs mut">rahbar tomonidan</span></div>
    <div class="list">${d.adjs.length||ms.lateCount?d.adjs.slice().reverse().map(a=>`<div class="it"><div class="ic" style="width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:rgba(255,255,255,.06)">${L[a.kind][0]}</div><div class="grow"><b>${L[a.kind][1]}</b><div class="xs mut">${dmy(a.adj_date)} • ${esc(a.reason||'')}</div></div><b class="${L[a.kind][2]}">${L[a.kind][3]}${som(a.amount)}</b></div>`).join('')+(ms.lateFines?`<div class="it"><div class="ic" style="width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:rgba(255,255,255,.06)">⏰</div><div class="grow"><b>Kechikishlar</b><div class="xs mut">${ms.lateCount} marta, jami ${ms.lateMin} daqiqa</div></div><b class="red">−${som(ms.lateFines)}</b></div>`:''):'<div class="empty">Bu oyda bonus yoki jarima yo‘q 👌</div>'}</div></div>
-   <div class="help">💡 Bonus va jarimalarni faqat rahbar kiritadi va tahrirlaydi. Savdo bonusi har kuni kiritgan savdongizdan <b>${d.cfg.bonus_percent}%</b> hisoblanadi.${d.cfg.late_fine?` Har bir kechikish uchun jarima: <b>${som(d.cfg.late_fine)}</b>.`:''}</div>
+   <div class="help">💡 Bonus va jarimalarni faqat rahbar kiritadi va tahrirlaydi. Savdodan <b>${d.cfg.bonus_percent}%</b> ulush asosiy ish haqingizga kiradi (bonus emas). Bonus — erta kelish uchun beriladi.${d.cfg.late_fine?` Har bir kechikish uchun jarima: <b>${som(d.cfg.late_fine)}</b>.`:''}</div>
   </div>`;
  },
  set(v,d){
@@ -545,7 +545,7 @@ const Emp={month:null,
     <button class="btn pri" id="cp">Saqlash</button></div></div>
    <div class="card"><div class="list">
     <div class="it"><div class="grow">Ish vaqtingiz ${d.cfg.own_schedule?'<span class="tag in">shaxsiy</span>':''}</div><b>${d.cfg.work_start} – ${d.cfg.work_end}</b></div>
-    <div class="it"><div class="grow">Savdo bonusi</div><b>${d.cfg.bonus_percent}%</b></div>
+    <div class="it"><div class="grow">Savdodan ulush (asosiy haq)</div><b>${d.cfg.bonus_percent}%</b></div>
     ${d.cfg.lunch_allowance?`<div class="it"><div class="grow">Obed puli (kuniga)</div><b>${som(d.cfg.lunch_allowance)}</b></div>`:''}
     <div class="it"><div class="grow">Lokatsiya nazorati</div><b>${d.cfg.require_location?'Yoqilgan':'O‘chiq'}</b></div></div></div>
    <button class="btn dan full" id="lo">${I.out.replace('<svg','<svg width="18" height="18"')} Chiqish</button>
@@ -671,7 +671,7 @@ const Admin={
   v.innerHTML=`<div class="stack fadein">
    <div class="card glow"><div class="sec-t"><h3>💼 Umumiy qoidalar</h3></div>
     <div class="g3" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
-     <label class="f">Savdo bonusi (%)<input class="inp" id="p_b" inputmode="decimal" value="${c.bonus_percent}"></label>
+     <label class="f">Savdodan ulush, % (asosiy haq)<input class="inp" id="p_b" inputmode="decimal" value="${c.bonus_percent}"></label>
      <label class="f">Obed puli (kuniga, so‘m)<input class="inp" id="p_l" inputmode="numeric" value="${c.lunch_allowance}"></label>
      <label class="f">Kechikish jarimasi (har safar)<input class="inp" id="p_f" inputmode="numeric" value="${c.late_fine}"></label>
      <label class="f">Ish boshlanishi<input class="inp" id="p_ws" type="time" value="${c.work_start}"></label>
@@ -765,7 +765,7 @@ const Admin={
   $('#rgo').onclick=()=>{S.rFrom=$('#rf1').value;S.rTo=$('#rf2').value;this.reports(v)};
   $$('[data-q]',v).forEach(b=>b.onclick=()=>{const t=tdate();S.rTo=t;S.rFrom=b.dataset.q==='today'?t:b.dataset.q==='week'?tdate(new Date(Date.now()-6*864e5)):t.slice(0,8)+'01';this.reports(v)});
   $('#tgr').onclick=async()=>{try{await api('send_daily_now');toast('✅ Telegramga yuborildi')}catch(e){}};
-  $('#csv').onclick=()=>{const rows=[['Xodim','Kunlar','Soat','Qo‘shimcha soat','Kechikish','Savdo','Asosiy+obed','Qo‘shimcha haq','Savdo bonusi','Jami bonus','Jami jarima','Avans','Qo‘lga tegadi']];d.rows.forEach(r=>{const s=r.sum;rows.push([r.emp.name,s.days,s.hours.toFixed(2),s.otHours.toFixed(2),s.lateCount,Math.round(s.salesSum),Math.round(s.base+s.lunch),Math.round(s.overtimePay),Math.round(s.salesBonus),Math.round(s.bonusTotal),Math.round(s.finesTotal),Math.round(s.advances),Math.round(s.total)])});
+  $('#csv').onclick=()=>{const rows=[['Xodim','Kunlar','Soat','Qo‘shimcha soat','Kechikish','Savdo','Asosiy+obed','Qo‘shimcha haq','Savdodan ulush (asosiy)','Bonus (erta kelish va b.)','Jami jarima','Avans','Qo‘lga tegadi']];d.rows.forEach(r=>{const s=r.sum;rows.push([r.emp.name,s.days,s.hours.toFixed(2),s.otHours.toFixed(2),s.lateCount,Math.round(s.salesSum),Math.round(s.base+s.lunch),Math.round(s.overtimePay),Math.round(s.salesBonus),Math.round(s.bonusTotal-s.salesBonus),Math.round(s.finesTotal),Math.round(s.advances),Math.round(s.total)])});
    rows.push([]);rows.push(['Jarimalar asoslari']);d.rows.forEach(r=>r.sum.fineItems.forEach(f=>rows.push([r.emp.name,f.date,Math.round(f.amount),f.reason])));
    rows.push([]);rows.push(['Sana','Xodim','Keldi','Ketdi','Masofa (m)']);d.shifts.forEach(x=>rows.push([x.work_date,name(x.employee_id),thm(x.start_at),x.end_at?thm(x.end_at):'',x.start_dist??'']));
    const csv='﻿'+rows.map(r=>r.map(c=>`"${String(c??'').replace(/"/g,'""')}"`).join(';')).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=`hisobot_${d.from}_${d.to}.csv`;a.click()};
@@ -1050,7 +1050,7 @@ function rulesCards(r){return `<div class="rule-grid">
  <div class="rule">${ico('plusclock','g','sm')}<div><b>Qo'shimcha ish soati</b><span>Asosiy ish vaqti tugagach, xodim o‘z xohishi bilan «Qo‘shimcha ish» tugmasini bosadi — ${r.overtime_rate?som(r.overtime_rate)+'/soat':'soatlik stavka bo‘yicha'}</span></div></div>
  <div class="rule">${ico('timer','w','sm')}<div><b>Asosiy ish vaqti</b><span>Faqat belgilangan ish vaqti (${r.work_start}–${r.work_end}) ichidagi soatlar to‘lanadi. Erta kelish uchun — faqat qat’iy bonus</span></div></div>
  <div class="rule">${ico('wallet','a','sm')}<div><b>Obed puli</b><span>Oldindan beriladi (masalan haftasiga 100 000 so‘m) va oy oxirida ish haqidan to‘liq ushlab qolinadi</span></div></div>
- <div class="rule">${ico('target','g','sm')}<div><b>Savdo bonusi</b><span>Kunlik savdodan ${r.bonus_percent}%</span></div></div>
+ <div class="rule">${ico('target','g','sm')}<div><b>Savdodan ulush</b><span>Kunlik savdodan ${r.bonus_percent}% — asosiy ish haqiga kiradi</span></div></div>
 </div>`}
 
 // ---------- AI avtomatik tahlil kartasi ----------
@@ -1167,7 +1167,7 @@ Object.assign(Emp,{
    </div>
    ${rep.length||term.length?`<div class="card" style="border-color:rgba(244,63,94,.4);background:rgba(244,63,94,.06)"><div class="sec-t"><h3 class="h3i">${ico('shield','a','sm')}Intizom holati</h3></div>${d.disc.map(x=>`<div class="it" style="display:flex;gap:10px;padding:10px 0">${ico(x.kind==='termination'?'ban':'alert',x.kind==='termination'?'r':'a','sm')}<div><b>${x.kind==='termination'?'Shartnomani bekor qilish':'Xayfsan'}</b> <span class="tag ${x.status==='pending'?'warn':'abs'}">${x.status==='pending'?'ko‘rib chiqilmoqda':x.status==='confirmed'?'tasdiqlangan':'faol'}</span><div class="xs mut" style="margin-top:4px">${esc(x.reason||'')}</div></div></div>`).join('')}</div>`:''}
    <div class="card"><div class="sec-t"><h3 class="h3i">${ico('gift','g','sm')}Bonuslar — ${ymLabel(d.month)}</h3><b class="green">+${som(ms.bonusTotal)}</b></div>
-    <div class="items"><div class="r"><div><b style="font-size:12px">Savdo bonusi</b> • <span class="why">${som(ms.salesSum)} savdodan ${d.cfg.bonus_percent}%</span></div><b class="green">+${fmt(ms.salesBonus)}</b></div></div>${itemsHTML(ms.bonusItems,'+','green')}</div>
+    <div class="items"><div class="r"><div><b style="font-size:12px">Savdodan ulush</b> • <span class="why">${som(ms.salesSum)} × ${d.cfg.bonus_percent}% — asosiy ish haqiga kiradi</span></div><b class="green">+${fmt(ms.salesBonus)}</b></div></div>${itemsHTML(ms.bonusItems,'+','green')}</div>
    <div class="card"><div class="sec-t"><h3 class="h3i">${ico('down','r','sm')}Jarimalar va asoslari</h3><b class="red">−${som(ms.finesTotal)}</b></div>${itemsHTML(ms.fineItems,'−','red')||'<div class="empty">Bu oyda jarima yo‘q 👏</div>'}</div>
    <div class="help">Bonus va jarimalarni faqat rahbar belgilaydi va tahrirlaydi. Batafsil qoidalar — <b>Nizom</b> bo‘limida.</div>
   </div>`;
@@ -1240,7 +1240,7 @@ Object.assign(Admin,{
      <label class="f">Ish boshlanishi<input class="inp" id="p_ws" type="time" value="${c.work_start}"></label>
      <label class="f">Ish tugashi<input class="inp" id="p_we" type="time" value="${c.work_end}"></label>
      ${F('p_wd','Oyda ish kunlari (oylik uchun)',c.work_days_per_month)}
-     ${F('p_b','Savdo bonusi (%)',c.bonus_percent)}
+     ${F('p_b','Savdodan ulush, % (asosiy haq)',c.bonus_percent)}
      ${F('p_l','Obed puli (kuniga, so‘m)',c.lunch_allowance)}
     </div></div>
    <div class="card"><div class="sec-t"><h3 class="h3i">${ico('gavel','a','sm')}Jarima va intizom qoidalari</h3></div>
