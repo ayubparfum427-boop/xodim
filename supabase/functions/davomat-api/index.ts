@@ -72,32 +72,129 @@ function lateMinutes(s: any, start: Date) {
 }
 
 // ---------- payroll ----------
+const schedAt = (date: string, hm: string) => Date.parse(`${date}T${(hm || "09:00").slice(0, 5)}:00Z`) - TZ;
+function shiftOtMin(s: any, sh: any) {
+  if (sh.ot_override_min != null) return Number(sh.ot_override_min);
+  const st = new Date(sh.start_at).getTime(), en = sh.end_at ? new Date(sh.end_at).getTime() : Date.now();
+  const ws = schedAt(sh.work_date, s.work_start);
+  let we = schedAt(sh.work_date, s.work_end);
+  if (we <= ws) we += 864e5;
+  const outside = Math.max(0, Math.min(en, ws) - st) + Math.max(0, en - Math.max(st, we));
+  const m = Math.round(outside / 60000);
+  return m >= Number(s.overtime_min || 0) ? m : 0;
+}
+
 function summarize(e: any, s: any, shifts: any[], sales: any[], adjs: any[]) {
   const now = Date.now();
-  let ms = 0;
-  const days = new Set<string>();
-  let lateCount = 0, lateMin = 0;
+  let ms = 0, otMin = 0;
+  const byDay = new Map<string, any[]>();
   for (const sh of shifts) {
     ms += (sh.end_at ? new Date(sh.end_at).getTime() : now) - new Date(sh.start_at).getTime();
-    days.add(sh.work_date);
-    if (sh.late_min > 0) { lateCount++; lateMin += sh.late_min; }
+    otMin += shiftOtMin(s, sh);
+    if (!byDay.has(sh.work_date)) byDay.set(sh.work_date, []);
+    byDay.get(sh.work_date)!.push(sh);
   }
-  const hours = ms / 3600e3;
-  const nd = days.size;
+  const dates = [...byDay.keys()].sort();
+  const hours = ms / 3600e3, otHours = Math.min(otMin / 60, hours), regHours = Math.max(0, hours - otHours);
+  const nd = dates.length;
   let base = 0;
-  if (e.pay_type === "hourly") base = hours * Number(e.hourly_rate);
+  if (e.pay_type === "hourly") base = regHours * Number(e.hourly_rate);
   else if (e.pay_type === "daily") base = nd * Number(e.daily_rate);
   else base = nd * (Number(e.monthly_salary) / Math.max(1, s.work_days_per_month));
+  const otRate = Number(e.overtime_rate ?? 0) || Number(s.overtime_rate || 0) || (e.pay_type === "hourly" ? Number(e.hourly_rate) : 0);
+  const overtimePay = otHours * otRate;
   const lunch = nd * Number(s.lunch_allowance || 0);
   const salesSum = sales.reduce((a, x) => a + Number(x.amount), 0);
   const salesBonus = sales.reduce((a, x) => a + Number(x.bonus), 0);
+
+  const fineItems: any[] = [], bonusItems: any[] = [];
+  let lateCount = 0, lateMin = 0, earlyCount = 0, streak = 0;
+  const streakDates: string[] = [];
+  const grace = Number(s.late_grace_min ?? 2), sd = Math.max(1, Number(s.streak_days || 3));
+  for (const d of dates) {
+    const first = byDay.get(d)!.slice().sort((a, b) => a.start_at.localeCompare(b.start_at))[0];
+    const diff = Math.round((new Date(first.start_at).getTime() - schedAt(d, s.work_start)) / 60000);
+    if (diff >= grace) {
+      lateCount++; lateMin += diff; streak++;
+      if (Number(s.late_fine) > 0) fineItems.push({ date: d, kind: "late", amount: Number(s.late_fine), reason: `${diff} daqiqa kechikish (keldi ${thm(first.start_at)}, ish ${s.work_start} da boshlanadi)` });
+      if (streak % sd === 0) streakDates.push(d);
+    } else {
+      streak = 0;
+      if (-diff >= Number(s.early_min || 5) && Number(s.early_bonus) > 0) {
+        earlyCount++;
+        bonusItems.push({ date: d, kind: "early", amount: Number(s.early_bonus), reason: `${-diff} daqiqa erta keldi (${thm(first.start_at)})` });
+      }
+    }
+  }
+  const salaryRef = e.pay_type === "monthly" ? Number(e.monthly_salary) : base + overtimePay;
+  let usedPct = 0, streakPenalty = 0;
+  for (const d of streakDates) {
+    const pct = Math.min(Number(s.streak_percent || 0), Number(s.max_penalty_percent || 0) - usedPct);
+    if (pct <= 0) break;
+    usedPct += pct;
+    const amt = Math.round((salaryRef * pct) / 100);
+    streakPenalty += amt;
+    fineItems.push({ date: d, kind: "streak", amount: amt, pct, reason: `Ketma-ket ${sd} kun kechikish — ichki nizom bo'yicha oylikning ${pct}% miqdorida jarima` });
+  }
+  for (const a of adjs) {
+    if (a.kind === "bonus") bonusItems.push({ date: a.adj_date, kind: "manual", amount: Number(a.amount), reason: a.reason || "Rahbar tomonidan bonus", id: a.id });
+    if (a.kind === "fine") fineItems.push({ date: a.adj_date, kind: "manual", amount: Number(a.amount), reason: a.reason || "Rahbar tomonidan jarima", id: a.id });
+  }
+  fineItems.sort((a, b) => a.date.localeCompare(b.date));
+  bonusItems.sort((a, b) => a.date.localeCompare(b.date));
   const bonus = adjs.filter((a) => a.kind === "bonus").reduce((a, x) => a + Number(x.amount), 0);
   const fines = adjs.filter((a) => a.kind === "fine").reduce((a, x) => a + Number(x.amount), 0);
   const advances = adjs.filter((a) => a.kind === "advance").reduce((a, x) => a + Number(x.amount), 0);
+  const advanceItems = adjs.filter((a) => a.kind === "advance").map((a) => ({ date: a.adj_date, amount: Number(a.amount), reason: a.reason || "Avans" }));
   const lateFines = lateCount * Number(s.late_fine || 0);
-  const total = base + lunch + salesBonus + bonus - fines - advances - lateFines;
-  return { hours, days: nd, base, lunch, salesSum, salesBonus, bonus, fines, advances, lateFines, lateCount, lateMin, total };
+  const earlyBonus = earlyCount * Number(s.early_bonus || 0);
+  const finesTotal = fineItems.reduce((a, x) => a + x.amount, 0);
+  const bonusTotal = salesBonus + bonusItems.reduce((a, x) => a + x.amount, 0);
+  const gross = base + overtimePay + lunch + bonusTotal;
+  const total = gross - finesTotal - advances;
+  return {
+    hours, regHours, otHours, overtimePay, otRate, days: nd, dates, base, lunch, salesSum, salesBonus, bonus, fines, advances, advanceItems,
+    lateFines, lateCount, lateMin, earlyCount, earlyBonus, streakPenalty, streakPct: usedPct, fineItems, bonusItems, finesTotal, bonusTotal, gross, total,
+  };
 }
+
+async function notify(employee_id: string, kind: string, title: string, body = "", ref_id: string | null = null) {
+  await db.from("dv_notifications").insert({ employee_id, kind, title, body, ref_id });
+}
+
+// hayfsan / shartnoma bekor qilish nazorati
+async function checkDiscipline(s: any, emp: any) {
+  const mr = monthRange();
+  const { shifts, sales, adjs } = await rangeData(mr.from, mr.to, emp.id);
+  const sm = summarize(emp, s, shifts, sales, adjs);
+  const today = tdate();
+  const st = sm.fineItems.find((f: any) => f.kind === "streak" && f.date === today);
+  if (st) {
+    await notify(emp.id, "fine", "Ketma-ket kechikish jarimasi", st.reason + ` — ${fmt(st.amount)} so'm`);
+    await tgMsg(s, `🔻 <b>${esc(emp.name)}</b> — ketma-ket ${s.streak_days} kun kechikdi.\nNizom bo'yicha oylikning ${st.pct}% jarima: <b>${fmt(st.amount)} so'm</b>`);
+  }
+  if (sm.lateCount >= Number(s.reprimand_late_count || 5)) {
+    const ex = await q<any[]>(db.from("dv_discipline").select("id").eq("employee_id", emp.id).eq("kind", "reprimand").eq("month", mr.ym).neq("status", "cancelled"));
+    if (!ex.length) {
+      const reason = `${ymUz(mr.ym)} oyida ${sm.lateCount} marta kechikdi (jami ${sm.lateMin} daqiqa) — surunkali intizom buzilishi`;
+      await q(db.from("dv_discipline").insert({ employee_id: emp.id, kind: "reprimand", month: mr.ym, reason, status: "active" }));
+      await notify(emp.id, "reprimand", "⚠️ Sizga XAYFSAN e'lon qilindi", reason + ". Takrorlansa mehnat shartnomasi bekor qilinishi mumkin.");
+      await log(emp.id, "Tizim", "Xayfsan e'lon qilindi", reason);
+      await tgMsg(s, `⚠️ <b>XAYFSAN</b>\n👤 ${esc(emp.name)}\n${esc(reason)}`);
+      const reps = await q<any[]>(db.from("dv_discipline").select("id").eq("employee_id", emp.id).eq("kind", "reprimand").eq("status", "active"));
+      const term = await q<any[]>(db.from("dv_discipline").select("id").eq("employee_id", emp.id).eq("kind", "termination").in("status", ["pending", "confirmed"]));
+      if (reps.length >= Number(s.termination_after || 2) && !term.length) {
+        const r2 = `${reps.length} marta xayfsan olgan — ichki nizom bo'yicha mehnat shartnomasini bekor qilish asosi`;
+        await q(db.from("dv_discipline").insert({ employee_id: emp.id, kind: "termination", month: mr.ym, reason: r2, status: "pending" }));
+        await notify(emp.id, "termination", "⛔ Mehnat shartnomasi bekor qilinish arafasida", r2 + ". Yakuniy qarorni rahbar qabul qiladi.");
+        await log(emp.id, "Tizim", "Shartnomani bekor qilish taklifi", r2);
+        await tgMsg(s, `⛔ <b>SHARTNOMANI BEKOR QILISH TAKLIFI</b>\n👤 ${esc(emp.name)}\n${esc(r2)}\n\nIlovadagi «Intizom» bo'limida tasdiqlang yoki bekor qiling.`);
+      }
+    }
+  }
+}
+const MONTHS_UZ = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"];
+const ymUz = (ym: string) => `${MONTHS_UZ[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 
 async function rangeData(from: string, to: string, employee_id?: string) {
   let sq = db.from("dv_shifts").select("*").gte("work_date", from).lte("work_date", to).order("start_at");
@@ -140,8 +237,8 @@ async function buildDailyReport(s: any, date: string) {
     text += `👤 <b>${esc(e.name)}</b>${loc}\n🕘 ${thm(first.start_at)} → ${out} (${dur(sm.hours * 3600e3)})` +
       (first.late_min > 0 ? `\n⏰ ${first.late_min} daq kechikdi` : "") +
       `\n💰 Savdo: ${fmt(sm.salesSum)} so'm | Bonus: ${fmt(sm.salesBonus)}` +
-      (sm.bonus ? `\n🎁 Qo'shimcha bonus: ${fmt(sm.bonus)}` : "") +
-      (sm.fines + sm.lateFines ? `\n🔻 Jarima: ${fmt(sm.fines + sm.lateFines)}` : "") +
+      (sm.bonusTotal - sm.salesBonus ? `\n🎁 Qo'shimcha bonus: ${fmt(sm.bonusTotal - sm.salesBonus)}` : "") +
+      (sm.finesTotal ? `\n🔻 Jarima: ${fmt(sm.finesTotal)}` : "") +
       `\n💵 Kunlik ish haqi: <b>${fmt(sm.total)} so'm</b>\n\n`;
   }
   text += `━━━━━━━━━━━━\n👥 Kelganlar: ${came}/${emps.length}\n🛍 Jami savdo: <b>${fmt(tSales)} so'm</b>\n💵 Jami ish haqi: <b>${fmt(tPay)} so'm</b>`;
@@ -203,7 +300,14 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     const todaySum = summarize(emp, s, tSh, tSa, tAd);
     const monthSum = summarize(emp, s, shifts, sales, adjs);
     const pct = emp.bonus_percent ?? s.bonus_percent;
+    const [tasks, notifs, disc] = await Promise.all([
+      q<any[]>(db.from("dv_tasks").select("*").eq("employee_id", emp.id).order("created_at", { ascending: false }).limit(100)),
+      q<any[]>(db.from("dv_notifications").select("*").eq("employee_id", emp.id).order("created_at", { ascending: false }).limit(50)),
+      q<any[]>(db.from("dv_discipline").select("*").eq("employee_id", emp.id).neq("status", "cancelled").order("created_at", { ascending: false })),
+    ]);
     return {
+      tasks, notifs, disc, unread: notifs.filter((n) => !n.read).length, rules_text: s.rules_text, ai_on: !!s.ai_key,
+      rules: rulesOut(s),
       server_now: new Date().toISOString(), today, month: mr.ym,
       emp: publicEmp(emp),
       cfg: {
@@ -242,9 +346,21 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     await log(emp.id, emp.name, "Ishga keldi", `${thm(now)}${dist != null ? ` • ${dist} m` : ""}${late ? ` • ${late} daq kechikdi` : ""}`);
     const locLine = dist == null ? (hasLoc ? "📍 Do'kon lokatsiyasi sozlanmagan" : "📍 Lokatsiya yuborilmadi")
       : ok ? `✅ Do'kon hududida (${fmt(dist)} m)` : `⚠️ <b>DIQQAT: do'kondan ${fmt(dist)} m uzoqda!</b> Soxta davomat bo'lishi mumkin`;
-    await tgMsg(s, `🟢 <b>${esc(emp.name)}</b> ishga keldi\n🕘 ${thm(now)} • ${dmy(tdate(now))}${late ? `\n⏰ ${late} daqiqa kechikdi` : ""}\n${locLine}`);
+    const isLate = late >= Number(s.late_grace_min ?? 2);
+    const earlyMin = Math.round((schedAt(tdate(now), s.work_start) - now.getTime()) / 60000);
+    const isEarly = earlyMin >= Number(s.early_min || 5) && Number(s.early_bonus) > 0;
+    const alreadyToday = await q<any[]>(db.from("dv_shifts").select("id").eq("employee_id", emp.id).eq("work_date", tdate(now)));
+    const firstToday = alreadyToday.length <= 1;
+    await tgMsg(s, `🟢 <b>${esc(emp.name)}</b> ishga keldi\n🕘 ${thm(now)} • ${dmy(tdate(now))}` +
+      (firstToday && isLate ? `\n⏰ ${late} daqiqa kechikdi — jarima ${fmt(s.late_fine)} so'm` : "") +
+      (firstToday && isEarly ? `\n🌟 ${earlyMin} daqiqa erta keldi — bonus ${fmt(s.early_bonus)} so'm` : "") + `\n${locLine}`);
     if (hasLoc) await tg(s, "sendLocation", { latitude: lat, longitude: lng });
-    return { shift: sh, dist, ok, late };
+    if (firstToday && isLate) {
+      await notify(emp.id, "fine", "Kechikish jarimasi", `${late} daqiqa kechikdingiz — ${fmt(s.late_fine)} so'm jarima yozildi`);
+      await checkDiscipline(s, emp);
+    }
+    if (firstToday && isEarly) await notify(emp.id, "bonus", "Erta kelish bonusi 🌟", `${earlyMin} daqiqa erta keldingiz — ${fmt(s.early_bonus)} so'm bonus`);
+    return { shift: sh, dist, ok, late: firstToday && isLate ? late : 0, early: firstToday && isEarly ? earlyMin : 0 };
   },
   async checkout({ body, s, emp }) {
     const open = await q<any>(db.from("dv_shifts").select("*").eq("employee_id", emp.id).is("end_at", null).order("start_at", { ascending: false }).limit(1).maybeSingle());
@@ -281,8 +397,9 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     let text = `📝 <b>${esc(emp.name)}</b> — kunlik hisobot\n📅 ${dmy(today)}\n\n`;
     text += first ? `🕘 ${thm(first.start_at)} → ${lastS.end_at ? thm(lastS.end_at) : "hali ishda"}\n⏱ Ishlagan: ${dur(sm.hours * 3600e3)}\n` : "🕘 Bugun ishga kelish belgilanmagan\n";
     text += `🛍 Savdo: <b>${fmt(sm.salesSum)} so'm</b>\n🎯 Bonus (${Number(emp.bonus_percent ?? s.bonus_percent)}%): ${fmt(sm.salesBonus)} so'm\n`;
-    if (sm.bonus) text += `🎁 Qo'shimcha bonus: ${fmt(sm.bonus)}\n`;
-    if (sm.fines + sm.lateFines) text += `🔻 Jarima: ${fmt(sm.fines + sm.lateFines)}\n`;
+    if (sm.bonusTotal - sm.salesBonus) text += `🎁 Qo'shimcha bonus: ${fmt(sm.bonusTotal - sm.salesBonus)}\n`;
+    if (sm.otHours > 0.01) text += `⏱ Qo'shimcha ish: ${dur(sm.otHours * 3600e3)} — ${fmt(sm.overtimePay)} so'm\n`;
+    if (sm.finesTotal) text += `🔻 Jarima: ${fmt(sm.finesTotal)}\n`;
     text += `💵 Bugungi ish haqi: <b>${fmt(sm.total)} so'm</b>`;
     if (body.comment) text += `\n\n💬 ${esc(String(body.comment).slice(0, 800))}`;
     const r = await tgMsg(s, text);
@@ -290,6 +407,30 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     if (!r.ok) fail("Telegramga yuborilmadi: " + (r.description || "bot sozlanmagan"));
     return { sent: true };
   },
+  async task_accept({ body, s, emp }) {
+    const t = await q<any>(db.from("dv_tasks").select("*").eq("id", body.id).eq("employee_id", emp.id).single());
+    if (t.status !== "new") fail("Vazifa allaqachon tasdiqlangan");
+    await q(db.from("dv_tasks").update({ status: "accepted", accepted_at: new Date().toISOString() }).eq("id", t.id));
+    await db.from("dv_notifications").update({ read: true }).eq("employee_id", emp.id).eq("ref_id", t.id);
+    await log(emp.id, emp.name, "Vazifani qabul qildi", t.title);
+    await tgMsg(s, `✅ <b>${esc(emp.name)}</b> vazifani qabul qildi va unga javobgar:\n📌 ${esc(t.title)}`);
+    return { ok: true };
+  },
+  async task_done({ body, s, emp }) {
+    const t = await q<any>(db.from("dv_tasks").select("*").eq("id", body.id).eq("employee_id", emp.id).single());
+    if (t.status === "new") fail("Avval vazifani tasdiqlang");
+    await q(db.from("dv_tasks").update({ status: "done", done_at: new Date().toISOString(), employee_note: body.note || null }).eq("id", t.id));
+    await log(emp.id, emp.name, "Vazifani bajardi", t.title);
+    await tgMsg(s, `🏁 <b>${esc(emp.name)}</b> vazifani bajardi:\n📌 ${esc(t.title)}${body.note ? `\n💬 ${esc(body.note)}` : ""}`);
+    return { ok: true };
+  },
+  async notif_read({ emp }) {
+    await db.from("dv_notifications").update({ read: true }).eq("employee_id", emp.id).eq("read", false);
+    return { ok: true };
+  },
+  async ai_chat({ body, s, emp }) { return await aiChat(s, "employee", emp, String(body.message || "")); },
+  async ai_history({ emp }) { return await aiHistory(emp.id); },
+  async ai_clear({ emp }) { await db.from("dv_ai_messages").delete().eq("owner", emp.id); return { ok: true }; },
   async change_pin({ body, emp }) {
     if ((await sha(String(body.old || ""))) !== emp.pin_hash) fail("Eski PIN noto'g'ri");
     if (!/^\d{4,6}$/.test(body.pin || "")) fail("Yangi PIN 4–6 ta raqam bo'lsin");
@@ -347,6 +488,7 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
       pay_type: ["hourly", "daily", "monthly"].includes(e.pay_type) ? e.pay_type : "hourly",
       hourly_rate: Number(e.hourly_rate) || 0, daily_rate: Number(e.daily_rate) || 0, monthly_salary: Number(e.monthly_salary) || 0,
       bonus_percent: e.bonus_percent === "" || e.bonus_percent == null ? null : Number(e.bonus_percent),
+      overtime_rate: e.overtime_rate === "" || e.overtime_rate == null ? null : Number(e.overtime_rate),
       active: e.active !== false,
     };
     if (e.pin) { if (!/^\d{4,6}$/.test(e.pin)) fail("PIN 4–6 ta raqam bo'lsin"); row.pin_hash = await sha(e.pin); }
@@ -382,7 +524,7 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
     const x = body.shift;
     const start = new Date(x.start_at);
     if (isNaN(start.getTime())) fail("Boshlanish vaqti noto'g'ri");
-    const row: any = { start_at: start.toISOString(), end_at: x.end_at ? new Date(x.end_at).toISOString() : null, work_date: tdate(start), note: x.note || null, edited_by_admin: true, late_min: lateMinutes(s, start) };
+    const row: any = { start_at: start.toISOString(), end_at: x.end_at ? new Date(x.end_at).toISOString() : null, work_date: tdate(start), note: x.note || null, edited_by_admin: true, late_min: lateMinutes(s, start), ot_override_min: x.ot_override_min === "" || x.ot_override_min == null ? null : Math.max(0, Math.round(Number(x.ot_override_min))) };
     if (row.end_at && new Date(row.end_at) <= start) fail("Tugash vaqti boshlanishdan keyin bo'lsin");
     if (x.id) await q(db.from("dv_shifts").update(row).eq("id", x.id));
     else await q(db.from("dv_shifts").insert({ ...row, employee_id: x.employee_id }));
@@ -402,6 +544,7 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
     if (a.id) await q(db.from("dv_adjustments").update(row).eq("id", a.id));
     else await q(db.from("dv_adjustments").insert(row));
     const label = { bonus: "Bonus", fine: "Jarima", advance: "Avans" }[a.kind as string] || a.kind;
+    if (!a.id) await notify(a.employee_id, a.kind === "bonus" ? "bonus" : "fine", a.kind === "bonus" ? "🎁 Sizga bonus yozildi" : a.kind === "fine" ? "🔻 Sizga jarima yozildi" : "💸 Avans berildi", `${fmt(row.amount)} so'm${row.reason ? " — Asos: " + row.reason : ""}`);
     await log(a.employee_id, "Rahbar", `${label} ${a.id ? "tahrirlandi" : "berildi"}`, `${fmt(row.amount)} so'm${row.reason ? " — " + row.reason : ""}`);
     return { ok: true };
   },
@@ -432,12 +575,93 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
     return await q(qq);
   },
   async get_settings({ s }) { return cfgOut(s); },
+  // ---- vazifalar
+  async tasks() {
+    return await q(db.from("dv_tasks").select("*").order("created_at", { ascending: false }).limit(300));
+  },
+  async save_task({ body, s }) {
+    const t = body.task || {};
+    if (!String(t.title || "").trim()) fail("Vazifa nomini kiriting");
+    const ids: string[] = t.id ? [t.employee_id] : (Array.isArray(t.employee_ids) && t.employee_ids.length ? t.employee_ids : [t.employee_id]).filter(Boolean);
+    if (!ids.length) fail("Xodimni tanlang");
+    const row: any = { title: String(t.title).trim(), description: t.description || null, priority: t.priority || "normal", due_at: t.due_at || null };
+    if (t.id) {
+      await q(db.from("dv_tasks").update(row).eq("id", t.id));
+      await log(t.employee_id, "Rahbar", "Vazifa tahrirlandi", row.title);
+      return { ok: true };
+    }
+    const emps = await q<any[]>(db.from("dv_employees").select("id,name").in("id", ids));
+    for (const e of emps) {
+      const ins = await q<any>(db.from("dv_tasks").insert({ ...row, employee_id: e.id }).select().single());
+      await notify(e.id, "task", "📌 Yangi vazifa", row.title + (row.due_at ? ` — muddat: ${dmy(tdate(new Date(row.due_at)))} ${thm(row.due_at)}` : ""), ins.id);
+      await log(e.id, "Rahbar", "Vazifa berildi", row.title);
+    }
+    return { ok: true, count: emps.length };
+  },
+  async delete_task({ body }) {
+    const t = await q<any>(db.from("dv_tasks").select("*").eq("id", body.id).single());
+    await q(db.from("dv_tasks").delete().eq("id", body.id));
+    await db.from("dv_notifications").delete().eq("ref_id", body.id);
+    await log(t.employee_id, "Rahbar", "Vazifa o'chirildi", t.title);
+    return { ok: true };
+  },
+  // ---- intizom
+  async discipline({ s }) {
+    const mr = monthRange();
+    const emps = await q<any[]>(db.from("dv_employees").select("*").eq("active", true).order("name"));
+    const { shifts, sales, adjs } = await rangeData(mr.from, mr.to);
+    const recs = await q<any[]>(db.from("dv_discipline").select("*").order("created_at", { ascending: false }));
+    const rows = emps.map((e) => {
+      const sm = summarize(e, s, shifts.filter((x) => x.employee_id === e.id), sales.filter((x) => x.employee_id === e.id), adjs.filter((x) => x.employee_id === e.id));
+      return { emp: publicEmp(e), sum: sm, recs: recs.filter((r) => r.employee_id === e.id) };
+    });
+    return { month: mr.ym, rows, rules: rulesOut(s) };
+  },
+  async discipline_action({ body, s }) {
+    const r = await q<any>(db.from("dv_discipline").select("*").eq("id", body.id).single());
+    const e = await q<any>(db.from("dv_employees").select("*").eq("id", r.employee_id).single());
+    if (body.op === "cancel") {
+      await q(db.from("dv_discipline").update({ status: "cancelled" }).eq("id", r.id));
+      await notify(e.id, "info", r.kind === "reprimand" ? "Xayfsan bekor qilindi" : "Shartnomani bekor qilish to'xtatildi", "Rahbar qarori bilan");
+      await log(e.id, "Rahbar", r.kind === "reprimand" ? "Xayfsan bekor qilindi" : "Shartnoma bekor qilish rad etildi");
+    } else if (body.op === "confirm" && r.kind === "termination") {
+      await q(db.from("dv_discipline").update({ status: "confirmed" }).eq("id", r.id));
+      await q(db.from("dv_employees").update({ active: false }).eq("id", e.id));
+      await q(db.from("dv_sessions").delete().eq("employee_id", e.id));
+      await log(e.id, "Rahbar", "Mehnat shartnomasi bekor qilindi", r.reason || "");
+      await tgMsg(s, `⛔ <b>${esc(e.name)}</b> bilan mehnat shartnomasi bekor qilindi.`);
+    }
+    return { ok: true };
+  },
+  async add_reprimand({ body, s }) {
+    const e = await q<any>(db.from("dv_employees").select("*").eq("id", body.employee_id).single());
+    const reason = String(body.reason || "Intizom buzilishi");
+    await q(db.from("dv_discipline").insert({ employee_id: e.id, kind: "reprimand", month: tdate().slice(0, 7), reason, status: "active", auto: false }));
+    await notify(e.id, "reprimand", "⚠️ Sizga XAYFSAN e'lon qilindi", reason);
+    await log(e.id, "Rahbar", "Xayfsan e'lon qilindi", reason);
+    await tgMsg(s, `⚠️ <b>XAYFSAN</b> (rahbar qarori)\n👤 ${esc(e.name)}\n${esc(reason)}`);
+    return { ok: true };
+  },
+  // ---- AI
+  async ai_chat({ body, s }) { return await aiChat(s, "admin", null, String(body.message || "")); },
+  async ai_history() { return await aiHistory("admin"); },
+  async ai_clear() { await db.from("dv_ai_messages").delete().eq("owner", "admin"); return { ok: true }; },
+  async ai_memory() { return await q(db.from("dv_ai_memory").select("*").order("created_at", { ascending: false }).limit(300)); },
+  async ai_memory_add({ body }) {
+    if (!String(body.content || "").trim()) fail("Matn kiriting");
+    await q(db.from("dv_ai_memory").insert({ scope: body.scope === "admin" ? "admin" : "global", content: String(body.content).trim().slice(0, 4000), source: "rahbar" }));
+    return { ok: true };
+  },
+  async ai_memory_delete({ body }) { await q(db.from("dv_ai_memory").delete().eq("id", body.id)); return { ok: true }; },
   async save_settings({ body, s }) {
     const c = body.settings || {};
     const row: any = {};
-    const nums = ["shop_radius", "bonus_percent", "lunch_allowance", "late_fine", "work_days_per_month", "report_hour"];
+    const nums = ["shop_radius", "bonus_percent", "lunch_allowance", "late_fine", "work_days_per_month", "report_hour", "late_grace_min", "streak_days", "streak_percent", "max_penalty_percent", "reprimand_late_count", "termination_after", "early_min", "early_bonus", "overtime_rate", "overtime_min"];
     for (const k of nums) if (c[k] !== undefined && c[k] !== "") row[k] = Number(c[k]);
-    for (const k of ["company_name", "admin_name", "work_start", "work_end", "boss_chat_id"]) if (c[k] !== undefined) row[k] = String(c[k]).trim();
+    for (const k of ["company_name", "admin_name", "work_start", "work_end", "boss_chat_id", "ai_model"]) if (c[k] !== undefined) row[k] = String(c[k]).trim();
+    if (c.rules_text !== undefined) row.rules_text = String(c.rules_text).slice(0, 30000);
+    if (c.ai_key) row.ai_key = String(c.ai_key).trim();
+    if (c.clear_ai) row.ai_key = null;
     for (const k of ["require_location", "block_outside"]) if (c[k] !== undefined) row[k] = !!c[k];
     if (c.logo !== undefined) { if (c.logo && c.logo.length > 400000) fail("Logo juda katta"); row.logo = c.logo || null; }
     if (c.shop_lat !== undefined) { row.shop_lat = c.shop_lat === null ? null : Number(c.shop_lat); row.shop_lng = c.shop_lng === null ? null : Number(c.shop_lng); }
@@ -450,7 +674,7 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
     }
     row.updated_at = new Date().toISOString();
     const saved = await q(db.from("dv_settings").update(row).eq("id", 1).select().single());
-    const changed = Object.keys(row).filter((k) => k !== "updated_at").map((k) => ({ company_name: "nom", logo: "logo", shop_lat: "do'kon lokatsiyasi", bot_token: "Telegram bot", admin_pin_hash: "rahbar PIN", bonus_percent: "bonus %", lunch_allowance: "obed puli", late_fine: "kechikish jarimasi", work_start: "ish boshlanishi", work_end: "ish tugashi", shop_radius: "radius", report_hour: "hisobot vaqti" } as any)[k]).filter(Boolean);
+    const changed = Object.keys(row).filter((k) => k !== "updated_at").map((k) => ({ company_name: "nom", logo: "logo", shop_lat: "do'kon lokatsiyasi", bot_token: "Telegram bot", admin_pin_hash: "rahbar PIN", bonus_percent: "bonus %", lunch_allowance: "obed puli", late_fine: "kechikish jarimasi", work_start: "ish boshlanishi", work_end: "ish tugashi", shop_radius: "radius", report_hour: "hisobot vaqti", rules_text: "kompaniya nizomi", ai_key: "AI kaliti", late_grace_min: "kechikish chegarasi", streak_percent: "ketma-ket jarima %", early_bonus: "erta kelish bonusi", overtime_rate: "qo'shimcha soat haqi", reprimand_late_count: "xayfsan chegarasi" } as any)[k]).filter(Boolean);
     await log(null, s.admin_name || "Rahbar", "Sozlamalar o'zgartirildi", [...new Set(changed)].join(", "));
     return cfgOut(saved);
   },
@@ -485,9 +709,133 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
   },
 };
 
+function rulesOut(s: any) {
+  return {
+    work_start: s.work_start, work_end: s.work_end, late_grace_min: s.late_grace_min, late_fine: Number(s.late_fine),
+    streak_days: s.streak_days, streak_percent: Number(s.streak_percent), max_penalty_percent: Number(s.max_penalty_percent),
+    reprimand_late_count: s.reprimand_late_count, termination_after: s.termination_after, early_min: s.early_min,
+    early_bonus: Number(s.early_bonus), overtime_rate: Number(s.overtime_rate), overtime_min: s.overtime_min,
+    bonus_percent: Number(s.bonus_percent), lunch_allowance: Number(s.lunch_allowance),
+  };
+}
+
+// ---------- AI maslahatchi ----------
+async function aiHistory(owner: string) {
+  const r = await q<any[]>(db.from("dv_ai_messages").select("role,content,created_at").eq("owner", owner).order("id", { ascending: false }).limit(40));
+  return r.reverse();
+}
+function compactSum(sm: any) {
+  return {
+    ishlagan_kunlar: sm.days, kunlar: sm.dates, jami_soat: +sm.hours.toFixed(2), asosiy_soat: +sm.regHours.toFixed(2), qoshimcha_soat: +sm.otHours.toFixed(2),
+    asosiy_haq: Math.round(sm.base), qoshimcha_haq: Math.round(sm.overtimePay), obed: Math.round(sm.lunch), savdo: Math.round(sm.salesSum), savdo_bonusi: Math.round(sm.salesBonus),
+    erta_kelish: sm.earlyCount, kechikish_soni: sm.lateCount, kechikish_daqiqa: sm.lateMin, jami_bonus: Math.round(sm.bonusTotal), jami_jarima: Math.round(sm.finesTotal),
+    avans: Math.round(sm.advances), jarimalar: sm.fineItems.map((f: any) => `${f.date}: ${fmt(f.amount)} — ${f.reason}`),
+    bonuslar: sm.bonusItems.map((f: any) => `${f.date}: ${fmt(f.amount)} — ${f.reason}`), yalpi: Math.round(sm.gross), qolga_tegadi: Math.round(sm.total),
+  };
+}
+async function aiContext(s: any, role: string, emp: any) {
+  const mr = monthRange(), today = tdate();
+  const base: any = { bugun: today, hozir_toshkent: thm(new Date()), kompaniya: s.company_name, qoidalar: rulesOut(s), kompaniya_nizomi: s.rules_text || "" };
+  if (role === "admin") {
+    const emps = await q<any[]>(db.from("dv_employees").select("*").order("name"));
+    const { shifts, sales, adjs } = await rangeData(mr.from, mr.to);
+    const [tasks, disc, act] = await Promise.all([
+      q<any[]>(db.from("dv_tasks").select("*").order("created_at", { ascending: false }).limit(80)),
+      q<any[]>(db.from("dv_discipline").select("*").neq("status", "cancelled")),
+      q<any[]>(db.from("dv_activity").select("actor,action,details,created_at").order("created_at", { ascending: false }).limit(50)),
+    ]);
+    base.xodimlar = emps.map((e) => {
+      const sh = shifts.filter((x) => x.employee_id === e.id);
+      const tsh = sh.filter((x) => x.work_date === today);
+      return {
+        ism: e.name, lavozim: e.position, faol: e.active, tolov_turi: e.pay_type, soatlik: Number(e.hourly_rate), kunlik: Number(e.daily_rate), oylik: Number(e.monthly_salary),
+        bugun: tsh.length ? tsh.map((x) => `${thm(x.start_at)}-${x.end_at ? thm(x.end_at) : "hozir ishda"}${x.start_ok === false ? ` (do'kondan ${x.start_dist} m uzoqda!)` : ""}`).join(", ") : "kelmagan",
+        oy: compactSum(summarize(e, s, sh, sales.filter((x) => x.employee_id === e.id), adjs.filter((x) => x.employee_id === e.id))),
+        vazifalar: tasks.filter((t) => t.employee_id === e.id).map((t) => `[${t.status}] ${t.title}${t.due_at ? " muddat " + tdate(new Date(t.due_at)) : ""}`),
+        intizom: disc.filter((d) => d.employee_id === e.id).map((d) => `${d.kind}/${d.status}: ${d.reason}`),
+      };
+    });
+    base.oxirgi_harakatlar = act.map((a) => `${tdate(new Date(a.created_at))} ${thm(a.created_at)} ${a.actor}: ${a.action} ${a.details || ""}`);
+  } else {
+    const { shifts, sales, adjs } = await rangeData(mr.from, mr.to, emp.id);
+    const [tasks, disc] = await Promise.all([
+      q<any[]>(db.from("dv_tasks").select("*").eq("employee_id", emp.id).order("created_at", { ascending: false }).limit(50)),
+      q<any[]>(db.from("dv_discipline").select("*").eq("employee_id", emp.id).neq("status", "cancelled")),
+    ]);
+    base.men = { ism: emp.name, lavozim: emp.position, tolov_turi: emp.pay_type, soatlik: Number(emp.hourly_rate), kunlik: Number(emp.daily_rate), oylik: Number(emp.monthly_salary), bonus_foizi: Number(emp.bonus_percent ?? s.bonus_percent) };
+    base.bu_oy = compactSum(summarize(emp, s, shifts, sales, adjs));
+    base.bugun = shifts.filter((x) => x.work_date === today).map((x) => `${thm(x.start_at)}-${x.end_at ? thm(x.end_at) : "hozir ishda"}`);
+    base.vazifalarim = tasks.map((t) => `[${t.status}] ${t.title} — ${t.description || ""}${t.due_at ? " muddat " + tdate(new Date(t.due_at)) : ""}`);
+    base.intizom = disc.map((d) => `${d.kind}/${d.status}: ${d.reason}`);
+  }
+  return base;
+}
+async function aiChat(s: any, role: string, emp: any, message: string) {
+  if (!s.ai_key) fail("AI maslahatchi hali ulanmagan. Rahbar «Sozlamalar → AI maslahatchi» bo'limida kalitni kiritsin");
+  message = message.trim().slice(0, 3000);
+  if (!message) fail("Savol yozing");
+  const owner = role === "admin" ? "admin" : emp.id;
+  const [ctx, mem, hist] = await Promise.all([
+    aiContext(s, role, emp),
+    q<any[]>(role === "admin"
+      ? db.from("dv_ai_memory").select("*").order("id").limit(200)
+      : db.from("dv_ai_memory").select("*").or(`scope.eq.global,employee_id.eq.${emp.id}`).order("id").limit(150)),
+    aiHistory(owner),
+  ]);
+  const memText = mem.filter((m) => role === "admin" || m.scope === "global" || m.employee_id === emp.id)
+    .map((m) => `- (${m.scope === "employee" ? "xodim haqida" : m.scope}) ${m.content}`).join("\n");
+  const system = `Sen «${s.company_name}» kompaniyasining AI maslahatchisisan. Har doim o'zbek tilida (lotin), aniq, qisqa va do'stona javob ber. Pul miqdorlarini "so'm" bilan, minglarni bo'sh joy bilan yoz.
+${role === "admin"
+    ? `Sen RAHBAR bilan gaplashyapsan. Sen ilovadagi barcha ma'lumotlarni ko'rasan: xodimlar, davomat, savdo, ish haqi, jarima va bonuslar, vazifalar, intizom. Rahbarga tahlil, xulosa, tavsiya ber; muammolarni (kechikish, soxta davomat, past savdo, bajarilmagan vazifalar) o'zing topib ayt.`
+    : `Sen XODIM (${emp.name}) bilan gaplashyapsan. Faqat shu xodimning o'z ma'lumotlarini muhokama qil. Boshqa xodimlarning maoshi, jarimasi yoki shaxsiy ma'lumotlarini HECH QACHON aytma. Xodimga ish haqi hisobini, jarima va bonuslar asosini, vazifalarini, kompaniya nizomini tushuntir va maslahat ber.`}
+Ma'lumotlar real vaqtda ilovadan olinadi. Ma'lumotlarda yo'q narsani to'qima — bilmasang ayt. Ilovada o'zgartirish kiritish huquqing yo'q, faqat maslahat berasan.
+Agar foydalanuvchi muhim, doimiy ma'lumot aytsa yoki "eslab qol" desa — save_memory vositasidan foydalan.
+
+DOIMIY XOTIRA (bilimlar bazasi):
+${memText || "(hozircha bo'sh)"}
+
+ILOVA MA'LUMOTLARI (JSON):
+${JSON.stringify(ctx)}`;
+  const messages: any[] = hist.slice(-16).map((h) => ({ role: h.role, content: h.content }));
+  while (messages.length && messages[0].role !== "user") messages.shift();
+  messages.push({ role: "user", content: message });
+  const tools = [{
+    name: "save_memory", description: "Kompaniya yoki xodim haqidagi muhim doimiy ma'lumotni AI xotirasiga saqlash",
+    input_schema: { type: "object", properties: { content: { type: "string" }, scope: { type: "string", enum: role === "admin" ? ["global", "admin"] : ["employee"] } }, required: ["content"] },
+  }];
+  let reply = "";
+  for (let i = 0; i < 4; i++) {
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": s.ai_key, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model: s.ai_model || "claude-sonnet-5-5", max_tokens: 1500, system, messages, tools }),
+    });
+    const j = await r.json();
+    if (!r.ok) { console.error(j); fail("AI xatosi: " + (j?.error?.message || r.status)); }
+    const text = (j.content || []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n");
+    if (text) reply = text;
+    const uses = (j.content || []).filter((c: any) => c.type === "tool_use");
+    if (j.stop_reason !== "tool_use" || !uses.length) break;
+    messages.push({ role: "assistant", content: j.content });
+    const results = [];
+    for (const u of uses) {
+      const content = String(u.input?.content || "").slice(0, 2000);
+      if (content) await db.from("dv_ai_memory").insert({
+        scope: role === "admin" ? (u.input.scope === "admin" ? "admin" : "global") : "employee",
+        employee_id: role === "admin" ? null : emp.id, content, source: "ai",
+      });
+      results.push({ type: "tool_result", tool_use_id: u.id, content: "Saqlandi" });
+    }
+    messages.push({ role: "user", content: results });
+  }
+  if (!reply) reply = "Kechirasiz, javob tayyorlay olmadim. Qayta urinib ko'ring.";
+  await db.from("dv_ai_messages").insert([{ owner, role: "user", content: message }, { owner, role: "assistant", content: reply }]);
+  return { reply };
+}
+
 function cfgOut(s: any) {
-  const { admin_pin_hash, bot_token, cron_secret, ...rest } = s;
-  return { ...rest, has_bot: !!bot_token, bot_hint: bot_token ? "…" + bot_token.slice(-4) : null };
+  const { admin_pin_hash, bot_token, cron_secret, ai_key, ...rest } = s;
+  return { ...rest, has_bot: !!bot_token, bot_hint: bot_token ? "…" + bot_token.slice(-4) : null, has_ai: !!ai_key, ai_hint: ai_key ? "…" + ai_key.slice(-4) : null };
 }
 
 Deno.serve(async (req) => {

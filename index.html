@@ -403,7 +403,7 @@ const Emp={month:null,
     const loc=await getLoc();
     if(!loc&&d.cfg.require_location&&!open){b.disabled=false;return toast('Joylashuvga ruxsat bering (brauzer sozlamalaridan) va GPS ni yoqing','err')}
     try{const r=await api(open?'checkout':'checkin',loc||{});vib([30,50,30]);
-      toast(open?`Ish tugadi. Bugun: ${som(r.today_sum.total)}`:(r.ok===false?`⚠️ Siz do‘kondan ${fmt(r.dist)} m uzoqdasiz — rahbarga xabar ketdi`:'✅ Ishga keldingiz! Omad!'),r.ok===false?'err':'ok');this.refresh()}
+      toast(open?`Ish tugadi. Bugun: ${som(r.today_sum.total)}`:(r.ok===false?`⚠️ Siz do‘kondan ${fmt(r.dist)} m uzoqdasiz — rahbarga xabar ketdi`:r.late?`⏰ ${r.late} daqiqa kechikdingiz — jarima yozildi`:r.early?`🌟 ${r.early} daqiqa erta keldingiz — bonus yozildi!`:'✅ Ishga keldingiz! Omad!'),r.ok===false||r.late?'err':'ok');this.refresh()}
     catch(e){b.disabled=false}
   };
   // chart 7 days
@@ -601,7 +601,7 @@ const Admin={
    <label class="f">Rang<div class="row" style="gap:8px">${COLORS.map(c=>`<button type="button" data-c="${c}" style="width:32px;height:32px;border-radius:10px;border:2px solid ${c===e.color?'#fff':'transparent'};background:${c};cursor:pointer"></button>`).join('')}</div></label>
    <label class="f">Haq to‘lash turi<div class="seg" id="e_pt">${Object.entries(PAY).map(([k,t])=>`<button type="button" data-pt="${k}" class="${e.pay_type===k?'on':''}">${t}</button>`).join('')}</div></label>
    <div id="rates"></div>
-   <label class="f">Shaxsiy bonus foizi (bo‘sh = umumiy)<input class="inp" id="e_b" inputmode="decimal" value="${e.bonus_percent??''}" placeholder="Umumiy foiz ishlatiladi"></label>
+   <div class="g2"><label class="f">Shaxsiy bonus foizi (bo‘sh = umumiy)<input class="inp" id="e_b" inputmode="decimal" value="${e.bonus_percent??''}" placeholder="Umumiy foiz"></label><label class="f">Qo‘shimcha soat haqi (bo‘sh = umumiy)<input class="inp" id="e_ot" inputmode="numeric" value="${e.overtime_rate??''}" placeholder="so‘m/soat"></label></div>
    <div class="row" style="gap:10px"><button class="btn pri grow" id="e_s">Saqlash</button>${isNew?'':'<button class="btn dan" id="e_d">O‘chirish</button>'}</div></div>`);
   let color=e.color,pt=e.pay_type;
   const rates=()=>{$('#rates',m).innerHTML=pt==='hourly'?`<label class="f">Soatlik stavka (so‘m)<input class="inp" id="e_r" inputmode="numeric" value="${e.hourly_rate||''}" placeholder="Masalan 15000"></label>`:pt==='daily'?`<label class="f">Kunlik stavka (so‘m)<input class="inp" id="e_r" inputmode="numeric" value="${e.daily_rate||''}" placeholder="Masalan 150000"></label>`:`<label class="f">Oylik maosh (so‘m)<input class="inp" id="e_r" inputmode="numeric" value="${e.monthly_salary||''}" placeholder="Masalan 4000000"></label><div class="xs mut">Ishlangan kunlar bo‘yicha hisoblanadi (oylik ÷ ish kunlari soni)</div>`};rates();
@@ -609,7 +609,7 @@ const Admin={
   $$('[data-pt]',m).forEach(b=>b.onclick=()=>{pt=b.dataset.pt;$$('[data-pt]',m).forEach(x=>x.classList.toggle('on',x===b));rates()});
   $('#e_s',m).onclick=async()=>{const r=+($('#e_r',m).value.replace(/\D/g,''))||0;const pin=$('#e_pin',m).value.trim();
     if(isNew&&!pin)return toast('Xodim uchun PIN kiriting','err');
-    try{await api('save_employee',{employee:{id:e.id,name:$('#e_n',m).value,position:$('#e_p',m).value,phone:$('#e_t',m).value,color,pay_type:pt,hourly_rate:pt==='hourly'?r:e.hourly_rate,daily_rate:pt==='daily'?r:e.daily_rate,monthly_salary:pt==='monthly'?r:e.monthly_salary,bonus_percent:$('#e_b',m).value.trim(),pin:pin||undefined,active:true}});
+    try{await api('save_employee',{employee:{id:e.id,name:$('#e_n',m).value,position:$('#e_p',m).value,phone:$('#e_t',m).value,color,pay_type:pt,hourly_rate:pt==='hourly'?r:e.hourly_rate,daily_rate:pt==='daily'?r:e.daily_rate,monthly_salary:pt==='monthly'?r:e.monthly_salary,bonus_percent:$('#e_b',m).value.trim(),overtime_rate:$('#e_ot',m).value.replace(/\D/g,''),pin:pin||undefined,active:true}});
       m.remove();toast(isNew?`Qo‘shildi. PIN: ${pin}`:'Saqlandi');S.info=await api('info');render()}catch(er){}};
   $('#e_d',m)?.addEventListener('click',async()=>{if(!(await confirmBox(`${esc(e.name)} ni o‘chirasizmi? (arxivga o‘tadi, tarix saqlanadi)`)))return;await api('delete_employee',{id:e.id});m.remove();toast('O‘chirildi');S.info=await api('info');render()});
  },
@@ -678,16 +678,17 @@ const Admin={
   const m=modal(`<h2>${isNew?'Ish vaqtini qo‘shish':'Ish vaqtini tahrirlash'}</h2><div class="stack">
    <label class="f">Keldi<input class="inp" type="datetime-local" id="sh_s" value="${x.start_at?local(x.start_at):def}"></label>
    <label class="f">Ketdi (bo‘sh = hali ishda)<input class="inp" type="datetime-local" id="sh_e" value="${x.end_at?local(x.end_at):''}"></label>
+   <label class="f">Qo‘shimcha ish (daqiqa) — bo‘sh qoldirsangiz avtomatik hisoblanadi<input class="inp" id="sh_ot" inputmode="numeric" value="${x.ot_override_min??''}" placeholder="avtomatik"></label>
    <label class="f">Izoh<input class="inp" id="sh_n" value="${esc(x.note||'')}"></label>
    <div class="row"><button class="btn pri grow" id="sh_ok">Saqlash</button>${isNew?'':'<button class="btn dan" id="sh_d">O‘chirish</button>'}</div></div>`);
-  $('#sh_ok',m).onclick=async()=>{try{await api('save_shift',{shift:{id:x.id,employee_id:x.employee_id,start_at:fromLocal($('#sh_s',m).value),end_at:$('#sh_e',m).value?fromLocal($('#sh_e',m).value):null,note:$('#sh_n',m).value}});m.remove();toast('Saqlandi');after()}catch(e){}};
+  $('#sh_ok',m).onclick=async()=>{try{await api('save_shift',{shift:{id:x.id,employee_id:x.employee_id,start_at:fromLocal($('#sh_s',m).value),end_at:$('#sh_e',m).value?fromLocal($('#sh_e',m).value):null,note:$('#sh_n',m).value,ot_override_min:$('#sh_ot',m).value.trim()}});m.remove();toast('Saqlandi');after()}catch(e){}};
   $('#sh_d',m)?.addEventListener('click',async()=>{if(!(await confirmBox('Bu yozuvni o‘chirasizmi?')))return;await api('delete_shift',{id:x.id});m.remove();toast('O‘chirildi');after()});
  },
  // ---- REPORTS
  async reports(v){
   S.rFrom=S.rFrom||tdate().slice(0,8)+'01';S.rTo=S.rTo||tdate();
   const d=await api('report',{from:S.rFrom,to:S.rTo});
-  const T=d.rows.reduce((a,r)=>{for(const k in r.sum)a[k]=(a[k]||0)+r.sum[k];return a},{});
+  const T=d.rows.reduce((a,r)=>{for(const k in r.sum)if(typeof r.sum[k]==='number')a[k]=(a[k]||0)+r.sum[k];return a},{});
   const name=id=>d.rows.find(r=>r.emp.id===id)?.emp.name||'—';
   v.innerHTML=`<div class="stack fadein">
    <div class="card glow"><div class="row" style="flex-wrap:wrap;gap:10px">
@@ -700,9 +701,9 @@ const Admin={
     <div class="card kpi"><div class="lbl">Jami savdo</div><div class="val" data-count="${T.salesSum||0}">0</div></div>
     <div class="card kpi"><div class="lbl">Jami to‘lov</div><div class="val green" data-count="${T.total||0}">0</div></div>
    </div>
-   <div class="card"><div class="sec-t"><h3>Xodimlar bo‘yicha — ${dmy(d.from)} – ${dmy(d.to)}</h3></div><div class="tbl"><table><thead><tr><th>Xodim</th><th>Kun</th><th>Soat</th><th>Kech.</th><th>Savdo</th><th>Asosiy</th><th>Bonus</th><th>Jarima</th><th>Avans</th><th>Jami</th></tr></thead><tbody>
-    ${d.rows.map(r=>{const s=r.sum;return `<tr><td><b>${esc(r.emp.name)}</b></td><td>${s.days}</td><td>${hrs(s.hours)}</td><td class="${s.lateCount?'amb':''}">${s.lateCount}</td><td>${fmt(s.salesSum)}</td><td>${fmt(s.base+s.lunch)}</td><td class="green">${fmt(s.salesBonus+s.bonus)}</td><td class="red">${fmt(s.fines+s.lateFines)}</td><td class="amb">${fmt(s.advances)}</td><td><b class="green">${fmt(s.total)}</b></td></tr>`}).join('')}
-    <tr><td><b>JAMI</b></td><td>${T.days||0}</td><td>${hrs(T.hours||0)}</td><td>${T.lateCount||0}</td><td><b>${fmt(T.salesSum)}</b></td><td>${fmt((T.base||0)+(T.lunch||0))}</td><td>${fmt((T.salesBonus||0)+(T.bonus||0))}</td><td>${fmt((T.fines||0)+(T.lateFines||0))}</td><td>${fmt(T.advances)}</td><td><b class="money" style="font-size:15px">${fmt(T.total)}</b></td></tr>
+   <div class="card"><div class="sec-t"><h3>Xodimlar bo‘yicha — ${dmy(d.from)} – ${dmy(d.to)}</h3></div><div class="tbl"><table><thead><tr><th>Xodim</th><th>Kun</th><th>Soat</th><th>Kech.</th><th>Savdo</th><th>Asosiy</th><th>Qo‘sh. soat</th><th>Bonus</th><th>Jarima</th><th>Avans</th><th>Jami</th></tr></thead><tbody>
+    ${d.rows.map(r=>{const s=r.sum;return `<tr><td><b>${esc(r.emp.name)}</b></td><td>${s.days}</td><td>${hrs(s.hours)}</td><td class="${s.lateCount?'amb':''}">${s.lateCount}</td><td>${fmt(s.salesSum)}</td><td>${fmt(s.base+s.lunch)}</td><td>${hrs(s.otHours)}<div class="xs green">${fmt(s.overtimePay)}</div></td><td class="green">${fmt(s.bonusTotal)}</td><td class="red">${fmt(s.finesTotal)}</td><td class="amb">${fmt(s.advances)}</td><td><b class="green">${fmt(s.total)}</b></td></tr>`}).join('')}
+    <tr><td><b>JAMI</b></td><td>${T.days||0}</td><td>${hrs(T.hours||0)}</td><td>${T.lateCount||0}</td><td><b>${fmt(T.salesSum)}</b></td><td>${fmt((T.base||0)+(T.lunch||0))}</td><td>${fmt(T.overtimePay)}</td><td>${fmt(T.bonusTotal)}</td><td>${fmt(T.finesTotal)}</td><td>${fmt(T.advances)}</td><td><b class="money" style="font-size:15px">${fmt(T.total)}</b></td></tr>
    </tbody></table></div></div>
    <div class="card"><div class="sec-t"><h3>Kelib-ketish jurnali</h3><span class="xs mut">${d.shifts.length} ta yozuv</span></div><div class="tbl"><table><thead><tr><th>Sana</th><th>Xodim</th><th>Keldi</th><th>Ketdi</th><th>Vaqt</th><th>Joy</th></tr></thead><tbody>
     ${d.shifts.slice().reverse().map(x=>`<tr><td>${dmy(x.work_date)}</td><td><b>${esc(name(x.employee_id))}</b></td><td>${thm(x.start_at)}${x.late_min?` <span class="xs amb">+${x.late_min}d</span>`:''}</td><td>${x.end_at?thm(x.end_at):'<span class="tag in">ishda</span>'}</td><td>${hrs(((x.end_at?new Date(x.end_at):new Date())-new Date(x.start_at))/3600e3)}</td><td>${x.start_lat!=null?`<a target="_blank" href="https://maps.google.com/?q=${x.start_lat},${x.start_lng}" class="${x.start_ok===false?'red':'green'}">${x.start_ok===false?'⚠️ '+fmt(x.start_dist)+'m':'📍 '+(x.start_dist!=null?fmt(x.start_dist)+'m':'xarita')}</a>`:'—'}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">Yozuv yo‘q</td></tr>'}
@@ -710,7 +711,8 @@ const Admin={
   $('#rgo').onclick=()=>{S.rFrom=$('#rf1').value;S.rTo=$('#rf2').value;this.reports(v)};
   $$('[data-q]',v).forEach(b=>b.onclick=()=>{const t=tdate();S.rTo=t;S.rFrom=b.dataset.q==='today'?t:b.dataset.q==='week'?tdate(new Date(Date.now()-6*864e5)):t.slice(0,8)+'01';this.reports(v)});
   $('#tgr').onclick=async()=>{try{await api('send_daily_now');toast('✅ Telegramga yuborildi')}catch(e){}};
-  $('#csv').onclick=()=>{const rows=[['Xodim','Kunlar','Soat','Kechikish','Savdo','Asosiy+obed','Savdo bonusi','Bonus','Jarima','Avans','Jami']];d.rows.forEach(r=>{const s=r.sum;rows.push([r.emp.name,s.days,s.hours.toFixed(2),s.lateCount,Math.round(s.salesSum),Math.round(s.base+s.lunch),Math.round(s.salesBonus),Math.round(s.bonus),Math.round(s.fines+s.lateFines),Math.round(s.advances),Math.round(s.total)])});
+  $('#csv').onclick=()=>{const rows=[['Xodim','Kunlar','Soat','Qo‘shimcha soat','Kechikish','Savdo','Asosiy+obed','Qo‘shimcha haq','Savdo bonusi','Jami bonus','Jami jarima','Avans','Qo‘lga tegadi']];d.rows.forEach(r=>{const s=r.sum;rows.push([r.emp.name,s.days,s.hours.toFixed(2),s.otHours.toFixed(2),s.lateCount,Math.round(s.salesSum),Math.round(s.base+s.lunch),Math.round(s.overtimePay),Math.round(s.salesBonus),Math.round(s.bonusTotal),Math.round(s.finesTotal),Math.round(s.advances),Math.round(s.total)])});
+   rows.push([]);rows.push(['Jarimalar asoslari']);d.rows.forEach(r=>r.sum.fineItems.forEach(f=>rows.push([r.emp.name,f.date,Math.round(f.amount),f.reason])));
    rows.push([]);rows.push(['Sana','Xodim','Keldi','Ketdi','Masofa (m)']);d.shifts.forEach(x=>rows.push([x.work_date,name(x.employee_id),thm(x.start_at),x.end_at?thm(x.end_at):'',x.start_dist??'']));
    const csv='﻿'+rows.map(r=>r.map(c=>`"${String(c??'').replace(/"/g,'""')}"`).join(';')).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=`hisobot_${d.from}_${d.to}.csv`;a.click()};
   countUp();
@@ -793,6 +795,12 @@ const Admin={
      <label class="f">Kunlik umumiy hisobot vaqti<select class="inp" id="st_rh">${Array.from({length:24},(_,h)=>`<option value="${h}" ${h===c.report_hour?'selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('')}</select></label>
      <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn pri" id="tgd">Ulash va tekshirish</button><button class="btn" id="st_s3">Saqlash</button><button class="btn sm" id="tgt">Sinov xabari</button>${c.has_bot?'<button class="btn sm dan" id="tgx">Botni uzish</button>':''}</div></div></div>
 
+   <div class="card"><div class="sec-t"><h3>🤖 AI maslahatchi</h3>${c.has_ai?'<span class="tag in">✓ Ulangan</span>':'<span class="tag warn">Ulanmagan</span>'}</div>
+    <div class="help" style="margin:12px 0"><b>Ulash:</b> console.anthropic.com saytida ro‘yxatdan o‘ting → <b>API Keys</b> → «Create Key» → kalitni nusxalab pastga qo‘ying. Kalit faqat serverda saqlanadi, hech kimga ko‘rinmaydi.</div>
+    <div class="stack"><label class="f">API kalit ${c.ai_hint?`<span class="mut">(hozirgi: ${c.ai_hint})</span>`:''}<input class="inp" id="st_ai" placeholder="sk-ant-..." autocomplete="off"></label>
+     <label class="f">Model<input class="inp" id="st_aim" value="${esc(c.ai_model||'claude-sonnet-5-5')}"></label>
+     <div class="row" style="gap:8px"><button class="btn pri" id="st_ais">Saqlash</button>${c.has_ai?'<button class="btn sm dan" id="st_aix">AI ni uzish</button>':''}</div></div></div>
+
    <div class="card"><div class="sec-t"><h3>🔐 Rahbar PIN kodi</h3></div><div class="g3" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
     <input class="inp" id="ap0" type="password" inputmode="numeric" maxlength="6" placeholder="Hozirgi PIN"><input class="inp" id="ap1" type="password" inputmode="numeric" maxlength="6" placeholder="Yangi PIN"><input class="inp" id="ap2" type="password" inputmode="numeric" maxlength="6" placeholder="Takrorlang"></div>
     <button class="btn pri" id="apS" style="margin-top:12px">PIN ni o‘zgartirish</button></div>
@@ -814,8 +822,425 @@ const Admin={
   $('#apS').onclick=async()=>{if($('#ap1').value!==$('#ap2').value)return toast('Yangi PIN mos emas','err');try{await api('save_settings',{settings:{admin_pin_old:$('#ap0').value,admin_pin:$('#ap1').value}});toast('Rahbar PIN o‘zgartirildi');$$('#ap0,#ap1,#ap2').forEach(i=>i.value='')}catch(e){}};
   $('#share').onclick=()=>{navigator.clipboard?.writeText(location.origin).then(()=>toast('Havola nusxalandi: '+location.origin),()=>toast(location.origin))};
   $('#lo3').onclick=doLogout;
+  $('#st_ais').onclick=()=>save({ai_key:$('#st_ai').value.trim()||undefined,ai_model:$('#st_aim').value},'AI sozlamalari saqlandi');
+  $('#st_aix')?.addEventListener('click',async()=>{if(await confirmBox('AI kalitini o‘chirasizmi?'))save({clear_ai:true},'AI uzildi')});
  }
 };
+
+// ===================== V2: premium ikonkalar, intizom, vazifalar, nizom, AI =====================
+const P=(d)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+Object.assign(I,{
+ coins:P('<ellipse cx="9" cy="6" rx="6" ry="3"/><path d="M3 6v4c0 1.7 2.7 3 6 3s6-1.3 6-3V6"/><path d="M3 10v4c0 1.7 2.7 3 6 3 1 0 2-.1 2.8-.4"/><circle cx="17" cy="16" r="5"/><path d="M17 14v4"/>'),
+ target:P('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>'),
+ cash:P('<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 12h.01M18 12h.01"/>'),
+ ucheck:P('<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="m16 11 2 2 4-4"/>'),
+ ux:P('<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="m17 8 5 5M22 8l-5 5"/>'),
+ timer:P('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>'),
+ down:P('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12l4 4 4-4"/>'),
+ clock:P('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+ tag:P('<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
+ bot:P('<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M9 14h.01M15 14h.01M2 13v3M22 13v3"/><circle cx="12" cy="3" r="1"/>'),
+ phone:P('<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>'),
+ login:P('<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>'),
+ logout:P('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'),
+ ban:P('<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>'),
+ edit:P('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'),
+ brief:P('<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M2 13h20"/>'),
+ task:P('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3h6v3H9zM9 12l2 2 4-4M9 17h6"/>'),
+ alert:P('<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>'),
+ star:P('<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>'),
+ check:P('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>'),
+ book:P('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5M8 7h8M8 11h6"/>'),
+ bell:P('<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>'),
+ spark:P('<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/>'),
+ ai:P('<path d="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>'),
+ shield:P('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4M12 16h.01"/>'),
+ gavel:P('<path d="m14 13-7.5 7.5a2.1 2.1 0 0 1-3-3L11 10"/><path d="m16 16 6-6M8 8l6-6M9 7l8 8M21 11l-8-8"/>'),
+ plusclock:P('<circle cx="11" cy="12" r="8"/><path d="M11 8v4l2 2M19 3v4M17 5h4"/>'),
+ trophy:P('<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>'),
+ brain:P('<path d="M9.5 2A2.5 2.5 0 0 0 7 4.5v.1A3 3 0 0 0 4 7.5a3 3 0 0 0 .5 1.7A3 3 0 0 0 3 12a3 3 0 0 0 2 2.8V16a3 3 0 0 0 3 3h.5a2.5 2.5 0 0 0 5 0V4.5A2.5 2.5 0 0 0 9.5 2z"/><path d="M14.5 2A2.5 2.5 0 0 1 17 4.5v.1A3 3 0 0 1 20 7.5a3 3 0 0 1-.5 1.7A3 3 0 0 1 21 12a3 3 0 0 1-2 2.8V16a3 3 0 0 1-3 3h-.5"/>'),
+ days:P('<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18M8 15l2 2 4-4"/>'),
+ trash:P('<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/>'),
+});
+const EMO={'💰':['coins','g'],'🎯':['target','g'],'📅':['calendar','w'],'💵':['cash','g'],'🛍':['bag','g'],'🟢':['ucheck','g'],'❌':['ux','r'],'⏱':['timer','w'],'🎁':['gift','g'],'🔻':['down','r'],'💸':['wallet','a'],'⏰':['clock','a'],'🏷':['tag','g'],'📍':['pin','g'],'🤖':['bot','g'],'🔐':['lock','w'],'📱':['phone','w'],'🔴':['logout','r'],'🔓':['login','g'],'🔒':['lock','w'],'📨':['send','g'],'🚫':['ban','r'],'✏️':['edit','w'],'💼':['brief','g'],'📌':['task','g'],'⚠️':['alert','a'],'⛔':['ban','r'],'🌟':['star','g'],'🏁':['check','g'],'📊':['chart','g'],'⚙️':['cog','w'],'📜':['book','w'],'✅':['check','g'],'🧠':['brain','g'],'⚖️':['gavel','a'],'🕘':['clock','w'],'🏆':['trophy','g'],'➕':['plusclock','g']};
+I.calendar=I.cal;
+function ico(n,t='g',sz=''){const svg=(I[n]||I.spark).replace('<svg','<svg width="100%" height="100%"');return `<span class="pi ${t} ${sz}">${svg}</span>`}
+function premiumIcons(scope=document){
+  $$('.ic',scope).forEach(el=>{if(el.dataset.pi)return;const t=el.textContent.trim();const m=EMO[t];if(m){el.dataset.pi=1;el.className='ic pic '+m[1];el.removeAttribute('style');el.innerHTML=(I[m[0]]||I.spark)}});
+  $$('h3,h2,.lbl,b,.tag',scope).forEach(el=>{if(el.dataset.pi)return;const f=el.firstChild;if(!f||f.nodeType!==3)return;const txt=f.textContent;const k=Object.keys(EMO).find(e=>txt.trimStart().startsWith(e));if(!k)return;el.dataset.pi=1;const m=EMO[k];f.textContent=txt.trimStart().slice(k.length).replace(/^\s+/,'');el.insertAdjacentHTML('afterbegin',`<span class="pi ${m[1]} xs-i">${I[m[0]]}</span>`)});
+}
+new MutationObserver(()=>{clearTimeout(window._pit);window._pit=setTimeout(()=>premiumIcons(),30)}).observe(document.body,{childList:true,subtree:true});
+
+const css2=document.createElement('style');css2.textContent=`
+.pi{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:13px;padding:9px;flex:none;position:relative;vertical-align:middle;
+ background:linear-gradient(145deg,#6ee7b7,#059669 60%,#064e3b);color:#02140d;box-shadow:0 10px 22px -8px rgba(16,185,129,.7),inset 0 1.5px 0 rgba(255,255,255,.55),inset 0 -3px 8px rgba(0,0,0,.25)}
+.pi::after{content:"";position:absolute;inset:1px 1px 50% 1px;border-radius:12px 12px 40% 40%;background:linear-gradient(rgba(255,255,255,.35),transparent);pointer-events:none}
+.pi svg{width:100%;height:100%;stroke-width:2.2;position:relative;z-index:1}
+.pi.w{background:linear-gradient(145deg,#ffffff,#d1e7de 60%,#8fb3a5);color:#02140d;box-shadow:0 10px 22px -8px rgba(255,255,255,.35),inset 0 1.5px 0 #fff,inset 0 -3px 8px rgba(0,0,0,.2)}
+.pi.r{background:linear-gradient(145deg,#fda4af,#e11d48 60%,#4c0519);color:#fff;box-shadow:0 10px 22px -8px rgba(244,63,94,.6),inset 0 1.5px 0 rgba(255,255,255,.45),inset 0 -3px 8px rgba(0,0,0,.3)}
+.pi.a{background:linear-gradient(145deg,#fde68a,#f59e0b 60%,#78350f);color:#1c1002;box-shadow:0 10px 22px -8px rgba(245,158,11,.6),inset 0 1.5px 0 rgba(255,255,255,.5),inset 0 -3px 8px rgba(0,0,0,.25)}
+.pi.k{background:linear-gradient(145deg,#2a3a34,#0b1411);color:var(--g2);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 8px 18px -8px #000}
+.pi.xs-i{width:26px;height:26px;border-radius:9px;padding:5px;margin-right:8px}
+.pi.sm{width:32px;height:32px;border-radius:11px;padding:7px}
+.pi.lg{width:54px;height:54px;border-radius:18px;padding:12px}
+.ic.pic{width:40px!important;height:40px!important;border-radius:13px!important;padding:9px;display:grid;place-items:center;background:linear-gradient(145deg,#6ee7b7,#059669 60%,#064e3b)!important;color:#02140d!important;box-shadow:0 10px 22px -8px rgba(16,185,129,.7),inset 0 1.5px 0 rgba(255,255,255,.55),inset 0 -3px 8px rgba(0,0,0,.25)}
+.ic.pic svg{width:100%;height:100%;stroke-width:2.2}
+.ic.pic.w{background:linear-gradient(145deg,#fff,#d1e7de 60%,#8fb3a5)!important}
+.ic.pic.r{background:linear-gradient(145deg,#fda4af,#e11d48 60%,#4c0519)!important;color:#fff!important}
+.ic.pic.a{background:linear-gradient(145deg,#fde68a,#f59e0b 60%,#78350f)!important;color:#1c1002!important}
+.feed .ic.pic{width:32px!important;height:32px!important;padding:7px;border-radius:10px!important}
+.h3i{display:flex;align-items:center;gap:10px}
+.badge{position:absolute;top:2px;right:8px;min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:10px;font-weight:800;display:grid;place-items:center;padding:0 5px;box-shadow:0 0 12px rgba(244,63,94,.8)}
+.nav button,.side button{position:relative}
+.side .badge{top:10px;right:12px}
+.bell{position:relative;width:42px;height:42px;border-radius:14px;border:1px solid var(--line);background:var(--card2);display:grid;place-items:center;cursor:pointer;color:var(--w)}
+.bell svg{width:20px;height:20px}.bell .badge{top:-5px;right:-5px}
+.bell.ring svg{animation:ringb 1.2s ease-in-out infinite}
+@keyframes ringb{0%,60%,100%{transform:rotate(0)}10%,30%{transform:rotate(14deg)}20%,40%{transform:rotate(-14deg)}}
+.rep-sec{display:flex;gap:14px;padding:16px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.rep-sec:last-child{border:0}
+.rep-sec .n{font-family:Unbounded;font-size:11px;color:var(--mut);margin-bottom:2px}
+.rep-sec .kv{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+.rep-sec .kv b{font-family:Unbounded;font-size:16px}
+.items{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.items .r{display:flex;gap:10px;justify-content:space-between;font-size:12.5px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.05);border-radius:11px;padding:8px 10px}
+.items .r .why{color:var(--mut)}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.chips span{font-size:11px;font-weight:700;padding:4px 8px;border-radius:8px;background:rgba(16,185,129,.14);color:var(--g2)}
+.total-box{margin-top:6px;border-radius:18px;padding:16px;background:linear-gradient(140deg,rgba(52,211,153,.18),rgba(5,150,105,.05));border:1px solid rgba(52,211,153,.35)}
+.total-box .kv{display:flex;justify-content:space-between;font-size:13px;padding:4px 0}
+.total-box .net{font-family:Unbounded;font-size:24px;color:var(--g2)}
+.task{border-radius:18px;padding:16px;background:rgba(255,255,255,.035);border:1px solid var(--line);position:relative}
+.task.new{border-color:rgba(245,158,11,.5);background:rgba(245,158,11,.06)}
+.task.accepted{border-color:rgba(52,211,153,.35)}
+.task.done{opacity:.7}
+.prio{font-size:10px;font-weight:800;padding:3px 8px;border-radius:7px;text-transform:uppercase;letter-spacing:.04em}
+.prio.high{background:rgba(244,63,94,.18);color:#fda4af}.prio.normal{background:rgba(255,255,255,.08);color:#cfe}.prio.low{background:rgba(16,185,129,.12);color:var(--g2)}
+.chat{display:flex;flex-direction:column;gap:10px;min-height:300px;max-height:calc(100vh - 330px);overflow-y:auto;padding:4px 2px}
+.msg{max-width:86%;padding:12px 14px;border-radius:18px;font-size:14px;line-height:1.55;white-space:pre-wrap;word-wrap:break-word;animation:fi .3s both}
+.msg.u{align-self:flex-end;background:linear-gradient(135deg,var(--g2),var(--g3));color:#02140d;border-bottom-right-radius:6px;font-weight:600}
+.msg.a{align-self:flex-start;background:rgba(255,255,255,.06);border:1px solid var(--line);border-bottom-left-radius:6px}
+.msg.a b{color:var(--g2)}
+.typing span{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--g2);margin:0 2px;animation:blink 1s infinite}
+.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
+.chatbar{display:flex;gap:8px;margin-top:12px}
+.chatbar textarea{flex:1;resize:none;min-height:50px;max-height:140px}
+.qp{display:flex;gap:8px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}.qp::-webkit-scrollbar{display:none}
+.qp button{flex:none;font-size:12px;padding:8px 12px;border-radius:12px;border:1px solid rgba(52,211,153,.3);background:rgba(16,185,129,.08);color:#d1fae5;font-weight:700;cursor:pointer}
+.ai-orb{width:64px;height:64px;border-radius:50%;margin:0 auto 10px;background:radial-gradient(circle at 30% 30%,#d1fae5,#10b981 45%,#022c22);box-shadow:0 0 40px rgba(16,185,129,.7),inset 0 -6px 14px rgba(0,0,0,.4);animation:breath 3s infinite, spin3d 6s ease-in-out infinite;display:grid;place-items:center;color:#02140d}
+.ai-orb svg{width:30px;height:30px}
+.rules{white-space:pre-wrap;line-height:1.75;font-size:14px}
+.rule-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.rule{display:flex;gap:12px;align-items:flex-start;padding:14px;border-radius:16px;background:rgba(0,0,0,.25);border:1px solid var(--line)}
+.rule b{display:block;font-size:13px;margin-bottom:3px}.rule span{font-size:12px;color:var(--mut);line-height:1.5}
+.ladder{display:flex;flex-direction:column;gap:0}
+.ladder .st{display:flex;gap:14px;position:relative;padding-bottom:16px}
+.ladder .st:not(:last-child)::before{content:"";position:absolute;left:19px;top:42px;bottom:0;width:2px;background:linear-gradient(var(--line),transparent)}
+`;document.head.appendChild(css2);
+
+// ---------- 7 bandli oylik hisobot ----------
+const KIND={late:'Kechikish',streak:'Ketma-ket kechikish',manual:'Rahbar qarori',early:'Erta kelish'};
+function itemsHTML(list,sign,cls){return list.length?`<div class="items">${list.map(x=>`<div class="r"><div><b style="font-size:12px">${dmy(x.date)}</b> • <span class="why">${esc(x.reason)}</span></div><b class="${cls}" style="white-space:nowrap">${sign}${fmt(x.amount)}</b></div>`).join('')}</div>`:''}
+function paySummaryRows(s){
+  if(!s.fineItems)return '';
+  const otherBonus=s.bonusItems.reduce((a,x)=>a+x.amount,0);
+  return `<div class="rep">
+  <div class="rep-sec">${ico('timer','w')}<div class="grow"><div class="n">1 • ISH SOATI</div><div class="kv"><span>${hrs(s.regHours)} ishladi</span><b>${som(s.base)}</b></div>${s.lunch?`<div class="xs mut" style="margin-top:4px">+ obed puli: ${som(s.lunch)}</div>`:''}</div></div>
+  <div class="rep-sec">${ico('bag')}<div class="grow"><div class="n">2 • SAVDO VA SAVDO BONUSI</div><div class="kv"><span>Savdo: <b style="font-size:13px">${som(s.salesSum)}</b></span><b class="green">+${som(s.salesBonus)}</b></div></div></div>
+  <div class="rep-sec">${ico('gift')}<div class="grow"><div class="n">3 • JAMG'ARILGAN BONUSLAR</div><div class="kv"><span>Savdo bonusi + erta kelish (${s.earlyCount}) + rahbar bonuslari</span><b class="green">+${som(s.bonusTotal)}</b></div>${itemsHTML(s.bonusItems,'+','green')}</div></div>
+  <div class="rep-sec">${ico('down','r')}<div class="grow"><div class="n">4 • JARIMALAR (ASOS BILAN)</div><div class="kv"><span>${s.lateCount} marta kechikish${s.streakPct?`, ketma-ket uchun ${s.streakPct}%`:''}</span><b class="red">−${som(s.finesTotal)}</b></div>${itemsHTML(s.fineItems,'−','red')||'<div class="xs mut" style="margin-top:6px">Jarima yo‘q 👏</div>'}</div></div>
+  <div class="rep-sec">${ico('days','w')}<div class="grow"><div class="n">5 • ISHLAGAN KUNLAR</div><div class="kv"><span>Jami</span><b>${s.days} kun</b></div><div class="chips">${(s.dates||[]).map(d=>`<span>${d.slice(8)}.${d.slice(5,7)}</span>`).join('')}</div></div></div>
+  <div class="rep-sec">${ico('plusclock')}<div class="grow"><div class="n">6 • QO'SHIMCHA ISH SOATI</div><div class="kv"><span>${hrs(s.otHours)}${s.otRate?` × ${som(s.otRate)}/soat`:''}</span><b class="green">+${som(s.overtimePay)}</b></div></div></div>
+  <div class="rep-sec">${ico('cash')}<div class="grow"><div class="n">7 • JAMI HISOB</div>
+   <div class="total-box">
+    <div class="kv"><span>Asosiy haq</span><b>${som(s.base)}</b></div>
+    ${s.lunch?`<div class="kv"><span>Obed puli</span><b>${som(s.lunch)}</b></div>`:''}
+    <div class="kv"><span>Qo'shimcha soat haqi</span><b>${som(s.overtimePay)}</b></div>
+    <div class="kv"><span>Bonuslar</span><b class="green">+${som(s.bonusTotal)}</b></div>
+    <div class="kv" style="border-top:1px dashed var(--line);margin-top:4px;padding-top:8px"><span>Yalpi hisoblangan</span><b>${som(s.gross)}</b></div>
+    <div class="kv"><span>Jarimalar (yuqoridagi asoslar bo'yicha)</span><b class="red">−${som(s.finesTotal)}</b></div>
+    ${s.advances?`<div class="kv"><span>Avans olingan</span><b class="amb">−${som(s.advances)}</b></div>`:''}
+    <div class="kv" style="border-top:1px solid rgba(52,211,153,.35);margin-top:6px;padding-top:10px;align-items:center"><span><b>Qo'lga tegadi</b></span><span class="net">${som(s.total)}</span></div>
+   </div></div></div>
+  </div>`;
+}
+function rulesCards(r){return `<div class="rule-grid">
+ <div class="rule">${ico('clock','w','sm')}<div><b>Ish vaqti</b><span>${r.work_start} – ${r.work_end}</span></div></div>
+ <div class="rule">${ico('alert','a','sm')}<div><b>Kechikish</b><span>${r.late_grace_min} daqiqa va undan ko'p kechiksa — ${som(r.late_fine)} jarima</span></div></div>
+ <div class="rule">${ico('down','r','sm')}<div><b>Ketma-ket kechikish</b><span>Ketma-ket ${r.streak_days} kun kechiksa — oylikning ${r.streak_percent}% jarima (oyiga ${r.max_penalty_percent}% gacha)</span></div></div>
+ <div class="rule">${ico('shield','a','sm')}<div><b>Xayfsan</b><span>Bir oyda ${r.reprimand_late_count} marta kechiksa — xayfsan e'lon qilinadi</span></div></div>
+ <div class="rule">${ico('ban','r','sm')}<div><b>Shartnoma bekor qilish</b><span>${r.termination_after} marta xayfsan olsa — mehnat shartnomasi bekor qilinadi (rahbar tasdiqlaydi)</span></div></div>
+ <div class="rule">${ico('star','g','sm')}<div><b>Erta kelish bonusi</b><span>${r.early_min} daqiqa erta kelsa — ${som(r.early_bonus)} bonus</span></div></div>
+ <div class="rule">${ico('plusclock','g','sm')}<div><b>Qo'shimcha ish soati</b><span>Ish vaqtidan tashqari ${r.overtime_min}+ daqiqa ishlasa — ${r.overtime_rate?som(r.overtime_rate)+'/soat':'soatlik stavka bo‘yicha'}</span></div></div>
+ <div class="rule">${ico('target','g','sm')}<div><b>Savdo bonusi</b><span>Kunlik savdodan ${r.bonus_percent}%</span></div></div>
+</div>`}
+
+// ---------- AI chat (umumiy) ----------
+function mdLite(t){return esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^#+\s*(.+)$/gm,'<b>$1</b>').replace(/^[-•]\s/gm,'• ')}
+async function aiView(v,role,aiOn){
+  const qps=role==='admin'?['Bugungi holat qanday?','Kim ko‘p kechikyapti?','Bu oy kim eng ko‘p savdo qildi?','Oylik ish haqi fondi qancha?','Bajarilmagan vazifalar','Shubhali davomat bormi?','Xodimlarni rag‘batlantirish bo‘yicha tavsiya']
+   :['Bu oy qancha ish haqi olaman?','Jarimalarim asosi nima?','Vazifalarim qanday?','Qanday qilib ko‘proq bonus olaman?','Nizomni qisqacha tushuntir'];
+  v.innerHTML=`<div class="stack fadein"><div class="card glow">
+   <div style="text-align:center;margin-bottom:6px"><div class="ai-orb">${I.ai}</div><h3 class="h" style="font-size:16px">AI maslahatchi</h3><div class="xs mut">${role==='admin'?'Ilovadagi barcha ma’lumotlarni biladi':'Sizning ma’lumotlaringizni biladi'}</div></div>
+   ${aiOn?'':`<div class="help" style="margin:10px 0">AI hali ulanmagan. ${role==='admin'?'<b>Sozlamalar → AI maslahatchi</b> bo‘limida kalitni kiriting.':'Rahbar AI ni ulashi kerak.'}</div>`}
+   <div class="chat" id="chat"></div>
+   <div class="qp">${qps.map(q=>`<button data-qp="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+   <div class="chatbar"><textarea class="inp" id="aiq" rows="1" placeholder="Savolingizni yozing..."></textarea><button class="btn pri" id="aisend" style="width:54px">${I.send}</button></div>
+   <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn sm" id="aiclr">Suhbatni tozalash</button></div>
+  </div>${role==='admin'?'<div id="aimem"></div>':''}</div>`;
+  const chat=$('#chat');
+  const add=(r,t)=>{chat.insertAdjacentHTML('beforeend',`<div class="msg ${r==='user'?'u':'a'}">${r==='user'?esc(t):mdLite(t)}</div>`);chat.scrollTop=chat.scrollHeight};
+  try{const h=await api('ai_history',{},true);if(!h.length)add('assistant',role==='admin'?'Assalomu alaykum! Men ilovadagi barcha ma’lumotlarni kuzatib turaman. Xodimlar, davomat, savdo, jarima, vazifalar — istalgan savolni bering.':'Assalomu alaykum! Ish haqingiz, bonus va jarimalaringiz, vazifalaringiz yoki kompaniya nizomi haqida so‘rang.');h.forEach(m=>add(m.role,m.content))}catch(e){}
+  const send=async(text)=>{text=(text||$('#aiq').value).trim();if(!text)return;$('#aiq').value='';add('user',text);
+    chat.insertAdjacentHTML('beforeend','<div class="msg a typing" id="typ"><span></span><span></span><span></span></div>');chat.scrollTop=chat.scrollHeight;
+    try{const r=await api('ai_chat',{message:text});$('#typ')?.remove();add('assistant',r.reply);if(role==='admin')Admin.aiMem()}catch(e){$('#typ')?.remove();add('assistant','⚠️ '+e.message)}};
+  $('#aisend').onclick=()=>send();
+  $('#aiq').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
+  $$('[data-qp]',v).forEach(b=>b.onclick=()=>send(b.dataset.qp));
+  $('#aiclr').onclick=async()=>{if(!(await confirmBox('Suhbat tarixini tozalaysizmi? (AI xotirasi saqlanib qoladi)')))return;await api('ai_clear');chat.innerHTML='';toast('Tozalandi')};
+}
+
+// =====================================================================
+// XODIM — yangilangan
+// =====================================================================
+Object.assign(Emp,{
+ async render(){
+  if(!S.data||S._reload!==false){loading(true);try{await this.load()}catch(e){loading(false);return}loading(false)}
+  S._reload=true;
+  const d=S.data;const newT=d.tasks.filter(t=>t.status==='new').length;
+  const NAV=[['home','home','Bosh'],['sales','bag','Savdo'],['tasks','task','Vazifa'],['cal','cal','Kalendar'],['rep','file','Hisobot'],['bonus','gift','Bonus'],['ai','ai','AI'],['rules','book','Nizom'],['set','cog','Sozlama']];
+  root.innerHTML=`<div class="app emp"><div class="top">
+    <div class="brand">${logoHTML('logo',d.cfg.logo,d.cfg.company_name)}<div style="min-width:0"><div class="nm">${esc(d.cfg.company_name)}</div><div class="sub">${esc(d.emp.name)} • ${esc(d.emp.position||'Xodim')}</div></div></div>
+    ${d.open?'<span class="tag in hide-m"><span class="dot live"></span>Ishda</span>':''}
+    <button class="bell ${d.unread?'ring':''}" id="bell">${I.bell}${d.unread?`<span class="badge">${d.unread}</span>`:''}</button>
+   </div><div class="wrap" id="view"></div>
+   <nav class="nav">${NAV.map(([k,ic,t])=>`<button data-tab="${k}" class="${S.tab===k?'on':''}">${I[ic]}<span>${t}</span>${k==='tasks'&&newT?`<span class="badge">${newT}</span>`:''}</button>`).join('')}</nav></div>`;
+  bindNav();$('#bell').onclick=()=>this.notifs();
+  const v=$('#view');
+  const views={home:()=>this.home(v,d),sales:()=>this.sales(v,d),tasks:()=>this.tasks(v,d),cal:()=>this.cal(v,d),rep:()=>this.rep(v,d),bonus:()=>this.bonus(v,d),ai:()=>aiView(v,'employee',d.ai_on),rules:()=>this.rules(v,d),set:()=>this.set(v,d)};
+  (views[S.tab]||views.home)();
+  tilt();gyro();countUp();premiumIcons();
+  const pend=d.tasks.find(t=>t.status==='new'&&!(S._seenTask||{})[t.id]);
+  if(pend&&!document.querySelector('.ov'))this.taskPopup(pend);
+ },
+ taskPopup(t){
+  S._seenTask=S._seenTask||{};S._seenTask[t.id]=1;vib([40,60,40]);
+  const m=modal(`<div style="text-align:center">${ico('task','a','lg')}<h2 style="margin:12px 0 4px">Sizga yangi vazifa!</h2><div class="xs mut">Rahbar tomonidan</div></div>
+   <div class="task new" style="margin:16px 0"><div class="row between"><b style="font-size:16px">${esc(t.title)}</b><span class="prio ${t.priority}">${{high:'Muhim',normal:'Oddiy',low:'Past'}[t.priority]}</span></div>
+   ${t.description?`<p class="sm" style="margin-top:8px;line-height:1.6;white-space:pre-wrap">${esc(t.description)}</p>`:''}
+   ${t.due_at?`<div class="xs amb" style="margin-top:10px">⏳ Muddat: ${dmy(tdate(new Date(t.due_at)))} ${thm(t.due_at)}</div>`:''}</div>
+   <div class="help" style="margin-bottom:14px">«Tasdiqlayman» tugmasini bosganingizdan so‘ng ushbu vazifa uchun <b>shaxsan javobgar</b> bo‘lasiz.</div>
+   <div class="g2"><button class="btn" data-close>Keyinroq</button><button class="btn pri" id="tacc">${I.check.replace('<svg','<svg width="18" height="18"')} Tasdiqlayman</button></div>`);
+  $('#tacc',m).onclick=async()=>{try{await api('task_accept',{id:t.id});m.remove();vib(30);toast('✅ Vazifa qabul qilindi. Endi siz javobgarsiz');this.refresh()}catch(e){}};
+ },
+ tasks(v,d){
+  const L={new:['Tasdiqlanmagan','warn'],accepted:['Bajarilmoqda','in'],done:['Bajarildi','out']};
+  const grp=['new','accepted','done'];
+  v.innerHTML=`<div class="stack fadein">
+   <div class="g3">${grp.map(k=>`<div class="card kpi" style="text-align:center"><div class="lbl" style="justify-content:center">${L[k][0]}</div><div class="val ${k==='new'?'amb':k==='accepted'?'green':''}">${d.tasks.filter(t=>t.status===k).length}</div></div>`).join('')}</div>
+   ${d.tasks.length?d.tasks.map(t=>`<div class="task ${t.status}"><div class="row between" style="gap:10px"><div class="row grow" style="min-width:0">${ico(t.status==='done'?'check':'task',t.status==='new'?'a':t.status==='done'?'w':'g','sm')}<b class="ell">${esc(t.title)}</b></div><span class="tag ${L[t.status][1]}">${L[t.status][0]}</span></div>
+    ${t.description?`<p class="sm mut" style="margin-top:10px;line-height:1.6;white-space:pre-wrap">${esc(t.description)}</p>`:''}
+    <div class="row xs mut" style="margin-top:10px;flex-wrap:wrap;gap:8px"><span class="prio ${t.priority}">${{high:'Muhim',normal:'Oddiy',low:'Past'}[t.priority]}</span><span>Berildi: ${dmy(tdate(new Date(t.created_at)))}</span>${t.due_at?`<span class="${t.status!=='done'&&new Date(t.due_at)<new Date()?'red':'amb'}">Muddat: ${dmy(tdate(new Date(t.due_at)))} ${thm(t.due_at)}</span>`:''}${t.accepted_at?`<span class="green">Qabul: ${dmy(tdate(new Date(t.accepted_at)))}</span>`:''}</div>
+    ${t.employee_note?`<div class="xs" style="margin-top:8px">💬 ${esc(t.employee_note)}</div>`:''}
+    ${t.status==='new'?`<button class="btn pri full" style="margin-top:12px" data-acc="${t.id}">Tasdiqlayman — javobgarlikni olaman</button>`:t.status==='accepted'?`<button class="btn wh full" style="margin-top:12px" data-done="${t.id}">Bajardim</button>`:''}
+   </div>`).join(''):`<div class="card empty">${ico('task','k','lg')}<div style="margin-top:10px">Hozircha vazifa yo‘q</div></div>`}
+  </div>`;
+  $$('[data-acc]',v).forEach(b=>b.onclick=()=>this.taskPopup(d.tasks.find(t=>t.id===b.dataset.acc)));
+  $$('[data-done]',v).forEach(b=>b.onclick=()=>{const m=modal(`<h2>Vazifa bajarildi</h2><textarea class="inp" id="tn" rows="3" placeholder="Natija haqida izoh (ixtiyoriy)"></textarea><button class="btn pri full" id="tdok" style="margin-top:12px">Rahbarga xabar berish</button>`);$('#tdok',m).onclick=async()=>{try{await api('task_done',{id:b.dataset.done,note:$('#tn',m).value});m.remove();toast('🏁 Bajarildi, rahbarga xabar ketdi');this.refresh()}catch(e){}}});
+ },
+ notifs(){
+  const d=S.data;
+  const K={task:['task','a'],fine:['down','r'],bonus:['gift','g'],reprimand:['shield','a'],termination:['ban','r'],info:['bell','w']};
+  modal(`<h2 class="h3i">${ico('bell','g','sm')} Bildirishnomalar</h2><div class="list">${d.notifs.length?d.notifs.map(n=>`<div class="it" style="${n.read?'opacity:.6':''}">${ico((K[n.kind]||K.info)[0],(K[n.kind]||K.info)[1],'sm')}<div class="grow"><b>${esc(n.title)}</b><div class="xs mut" style="margin-top:3px;line-height:1.5">${esc(n.body||'')}</div><div class="xs mut" style="margin-top:3px">${dmy(tdate(new Date(n.created_at)))} ${thm(n.created_at)}</div></div>${n.read?'':'<span class="dot" style="color:var(--g2)"></span>'}</div>`).join(''):'<div class="empty">Bildirishnoma yo‘q</div>'}</div>`);
+  if(d.unread)api('notif_read',{},true).then(()=>{d.unread=0;d.notifs.forEach(n=>n.read=true);const b=$('#bell');b&&(b.className='bell',b.querySelector('.badge')?.remove())}).catch(()=>{});
+ },
+ rep(v,d){
+  const t=d.today_sum;
+  v.innerHTML=`<div class="stack fadein">
+   <div class="card glow"><div class="sec-t"><h3 class="h3i">${ico('file','g','sm')}Bugungi hisobot</h3><span class="tag in">${dmy(d.today)}</span></div>
+    <div class="g3" style="margin:14px 0"><div><div class="xs mut">Ishladi</div><b>${hrs(t.hours)}</b></div><div><div class="xs mut">Savdo</div><b>${fmt(t.salesSum)}</b></div><div><div class="xs mut">Bugun</div><b class="green">${fmt(t.total)}</b></div></div>
+    ${t.fineItems.length?itemsHTML(t.fineItems,'−','red'):''}${t.bonusItems.length?itemsHTML(t.bonusItems,'+','green'):''}
+    <textarea class="inp" id="cmt" rows="3" placeholder="Rahbarga izoh (ixtiyoriy)" style="margin-top:14px"></textarea>
+    <button class="btn pri full" id="sendr" style="margin-top:12px">${I.send} Rahbarga Telegram orqali yuborish</button>
+   </div>
+   <div class="card"><div class="row between" style="margin-bottom:4px"><button class="btn sm" id="pm">‹</button><h3 class="h" style="font-size:15px">${ymLabel(d.month)} — oylik hisobot</h3><button class="btn sm" id="nm" ${d.month>=d.today.slice(0,7)?'disabled':''}>›</button></div>
+    ${paySummaryRows(d.month_sum)}</div>
+  </div>`;
+  $('#sendr').onclick=async e=>{e.target.disabled=true;try{await api('send_report',{comment:$('#cmt').value});toast('✅ Hisobot rahbarga yuborildi');$('#cmt').value=''}catch(er){}e.target.disabled=false};
+  $('#pm').onclick=()=>{this.month=shiftYm(d.month,-1);this.refresh()};
+  $('#nm').onclick=()=>{this.month=shiftYm(d.month,1);this.refresh()};
+ },
+ bonus(v,d){
+  const ms=d.month_sum;
+  const rep=d.disc.filter(x=>x.kind==='reprimand'),term=d.disc.filter(x=>x.kind==='termination');
+  v.innerHTML=`<div class="stack fadein">
+   <div class="g3">
+    <div class="card kpi tilt"><div class="ic">🎁</div><div class="lbl">Bonuslar</div><div class="val green" data-count="${ms.bonusTotal}">0</div></div>
+    <div class="card kpi tilt"><div class="ic">🔻</div><div class="lbl">Jarimalar</div><div class="val red" data-count="${ms.finesTotal}">0</div></div>
+    <div class="card kpi tilt"><div class="ic">⏰</div><div class="lbl">Kechikishlar</div><div class="val ${ms.lateCount?'amb':''}">${ms.lateCount}</div><div class="xs mut">${ms.lateMin} daqiqa</div></div>
+   </div>
+   ${rep.length||term.length?`<div class="card" style="border-color:rgba(244,63,94,.4);background:rgba(244,63,94,.06)"><div class="sec-t"><h3 class="h3i">${ico('shield','a','sm')}Intizom holati</h3></div>${d.disc.map(x=>`<div class="it" style="display:flex;gap:10px;padding:10px 0">${ico(x.kind==='termination'?'ban':'alert',x.kind==='termination'?'r':'a','sm')}<div><b>${x.kind==='termination'?'Shartnomani bekor qilish':'Xayfsan'}</b> <span class="tag ${x.status==='pending'?'warn':'abs'}">${x.status==='pending'?'ko‘rib chiqilmoqda':x.status==='confirmed'?'tasdiqlangan':'faol'}</span><div class="xs mut" style="margin-top:4px">${esc(x.reason||'')}</div></div></div>`).join('')}</div>`:''}
+   <div class="card"><div class="sec-t"><h3 class="h3i">${ico('gift','g','sm')}Bonuslar — ${ymLabel(d.month)}</h3><b class="green">+${som(ms.bonusTotal)}</b></div>
+    <div class="items"><div class="r"><div><b style="font-size:12px">Savdo bonusi</b> • <span class="why">${som(ms.salesSum)} savdodan ${d.cfg.bonus_percent}%</span></div><b class="green">+${fmt(ms.salesBonus)}</b></div></div>${itemsHTML(ms.bonusItems,'+','green')}</div>
+   <div class="card"><div class="sec-t"><h3 class="h3i">${ico('down','r','sm')}Jarimalar va asoslari</h3><b class="red">−${som(ms.finesTotal)}</b></div>${itemsHTML(ms.fineItems,'−','red')||'<div class="empty">Bu oyda jarima yo‘q 👏</div>'}</div>
+   <div class="help">Bonus va jarimalarni faqat rahbar belgilaydi va tahrirlaydi. Batafsil qoidalar — <b>Nizom</b> bo‘limida.</div>
+  </div>`;
+ },
+ rules(v,d){
+  v.innerHTML=`<div class="stack fadein">
+   <div class="card glow"><div class="sec-t"><h3 class="h3i">${ico('gavel','a','sm')}Intizom va rag‘batlantirish qoidalari</h3></div><div style="margin-top:14px">${rulesCards(d.rules)}</div></div>
+   <div class="card"><div class="sec-t"><h3 class="h3i">${ico('book','w','sm')}Kompaniya ichki nizomi</h3></div><div class="rules" style="margin-top:12px">${esc(d.rules_text||'Nizom hali kiritilmagan')}</div></div>
+  </div>`;
+ },
+});
+
+// =====================================================================
+// RAHBAR — yangilangan
+// =====================================================================
+const NAV_A2=[['home','home','Bosh menyu'],['staff','users','Xodimlar'],['tasks','task','Vazifalar'],['pay','wallet','Haq va qoidalar'],['disc','shield','Intizom'],['stats','chart','Statistika'],['reports','file','Hisobotlar'],['bonus','gift','Bonus/Jarima'],['rules','book','Nizom'],['ai','ai','AI maslahatchi'],['set','cog','Sozlamalar']];
+Object.assign(Admin,{
+ async render(){
+  root.innerHTML=`<div class="app admin">
+   <aside class="side"><div class="brand" style="margin-bottom:18px;padding:0 6px;flex:none">${logoHTML()}<div style="min-width:0"><div class="nm">${esc(S.info.company_name)}</div><div class="sub">Rahbar paneli</div></div></div>
+    ${NAV_A2.map(([k,ic,t])=>`<button data-tab="${k}" class="${S.tab===k?'on':''}">${I[ic]}${t}</button>`).join('')}
+    <div style="flex:1"></div><button id="lo2">${I.out}Chiqish</button></aside>
+   <div class="main"><div class="top"><div class="brand">${logoHTML()}<div style="min-width:0"><div class="nm">${NAV_A2.find(x=>x[0]===S.tab)?.[2]||''}</div><div class="sub">${esc(S.info.company_name)} • ${esc(S.info.admin_name||'Rahbar')}</div></div></div><button class="bell" id="toai" title="AI maslahatchi">${I.ai}</button><button class="bell" id="rf" title="Yangilash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button></div>
+   <div class="wrap" id="view"><div class="empty"><div class="spin" style="margin:40px auto"></div></div></div></div>
+   <nav class="nav">${navBtns(NAV_A2.map(([k,ic,t])=>[k,ic,t.split(/[ /]/)[0]]),S.tab)}</nav></div>`;
+  bindNav();$('#lo2').onclick=doLogout;$('#rf').onclick=()=>{vib(10);render()};$('#toai').onclick=()=>{S.tab='ai';render()};
+  $('.side').style.overflowY='auto';
+  const v=$('#view');
+  try{await (this[S.tab]||this.home).call(this,v)}catch(e){console.error(e);v.innerHTML='<div class="empty">Yuklashda xatolik. Yangilashni bosing</div>'}
+  tilt();countUp();premiumIcons();
+ },
+ // ---- VAZIFALAR
+ async tasks(v){
+  const [list]=await Promise.all([api('tasks'),this.loadEmps()]);
+  const name=id=>this.emps.find(e=>e.id===id)?.name||'—';
+  S.tF=S.tF||'all';
+  const L={new:['Tasdiqlanmagan','warn'],accepted:['Bajarilmoqda','in'],done:['Bajarildi','out']};
+  const f=list.filter(t=>S.tF==='all'||t.status===S.tF);
+  v.innerHTML=`<div class="stack fadein">
+   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="pill-row">${[['all','Hammasi'],['new','Tasdiqlanmagan'],['accepted','Bajarilmoqda'],['done','Bajarildi']].map(([k,t])=>`<button class="pill ${S.tF===k?'on':''}" data-tf="${k}">${t} (${k==='all'?list.length:list.filter(x=>x.status===k).length})</button>`).join('')}</div><button class="btn pri" id="nt">${I.plus} Vazifa berish</button></div>
+   <div class="g2" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr))">${f.map(t=>`<div class="task ${t.status}" style="cursor:pointer" data-t="${t.id}"><div class="row between"><div class="row grow" style="min-width:0">${ico(t.status==='done'?'check':'task',t.status==='new'?'a':t.status==='done'?'w':'g','sm')}<div style="min-width:0"><b class="ell" style="display:block">${esc(t.title)}</b><div class="xs mut">${esc(name(t.employee_id))}</div></div></div><span class="tag ${L[t.status][1]}">${L[t.status][0]}</span></div>
+    ${t.description?`<p class="xs mut" style="margin-top:8px;line-height:1.5;white-space:pre-wrap">${esc(t.description.slice(0,180))}</p>`:''}
+    <div class="row xs mut" style="margin-top:10px;flex-wrap:wrap;gap:8px"><span class="prio ${t.priority}">${{high:'Muhim',normal:'Oddiy',low:'Past'}[t.priority]}</span>${t.due_at?`<span class="${t.status!=='done'&&new Date(t.due_at)<new Date()?'red':''}">⏳ ${dmy(tdate(new Date(t.due_at)))} ${thm(t.due_at)}</span>`:''}${t.accepted_at?`<span class="green">✓ qabul ${dmy(tdate(new Date(t.accepted_at)))} ${thm(t.accepted_at)}</span>`:''}${t.done_at?`<span>🏁 ${dmy(tdate(new Date(t.done_at)))}</span>`:''}</div>
+    ${t.employee_note?`<div class="xs" style="margin-top:8px">💬 ${esc(t.employee_note)}</div>`:''}</div>`).join('')||`<div class="card empty">Vazifa yo‘q</div>`}</div></div>`;
+  $$('[data-tf]',v).forEach(b=>b.onclick=()=>{S.tF=b.dataset.tf;this.tasks(v)});
+  $('#nt').onclick=()=>this.taskForm({},()=>this.tasks(v));
+  $$('[data-t]',v).forEach(b=>b.onclick=()=>this.taskForm(list.find(t=>t.id===b.dataset.t),()=>this.tasks(v)));
+  premiumIcons(v);
+ },
+ taskForm(t,after){
+  const isNew=!t.id;const act=this.emps.filter(e=>e.active);
+  const m=modal(`<h2 class="h3i">${ico('task','g','sm')}${isNew?'Yangi vazifa':'Vazifani tahrirlash'}</h2><div class="stack">
+   <label class="f">Vazifa nomi<input class="inp" id="t_t" value="${esc(t.title||'')}" placeholder="Masalan: vitrinani yangilash"></label>
+   <label class="f">Batafsil<textarea class="inp" id="t_d" rows="3">${esc(t.description||'')}</textarea></label>
+   ${isNew?`<label class="f">Kimga (bir nechtasini tanlash mumkin)<div class="pill-row" style="flex-wrap:wrap">${act.map(e=>`<button type="button" class="pill" data-te="${e.id}">${esc(e.name)}</button>`).join('')}</div></label>`:`<div class="xs mut">Xodim: <b>${esc(this.emps.find(e=>e.id===t.employee_id)?.name||'')}</b> • holat: ${t.status}</div>`}
+   <div class="g2"><label class="f">Muddat<input class="inp" type="datetime-local" id="t_due" value="${t.due_at?local(t.due_at):''}"></label>
+   <label class="f">Muhimlik<select class="inp" id="t_p">${[['high','Muhim'],['normal','Oddiy'],['low','Past']].map(([k,l])=>`<option value="${k}" ${ (t.priority||'normal')===k?'selected':''}>${l}</option>`).join('')}</select></label></div>
+   <div class="row"><button class="btn pri grow" id="t_s">${isNew?'Yuborish':'Saqlash'}</button>${isNew?'':'<button class="btn dan" id="t_x">O‘chirish</button>'}</div></div>`);
+  const sel=new Set();$$('[data-te]',m).forEach(b=>b.onclick=()=>{sel.has(b.dataset.te)?sel.delete(b.dataset.te):sel.add(b.dataset.te);b.classList.toggle('on')});
+  $('#t_s',m).onclick=async()=>{try{const r=await api('save_task',{task:{id:t.id,employee_id:t.employee_id,employee_ids:[...sel],title:$('#t_t',m).value,description:$('#t_d',m).value,priority:$('#t_p',m).value,due_at:$('#t_due',m).value?fromLocal($('#t_due',m).value):null}});m.remove();toast(isNew?`📌 ${r.count} ta xodimga yuborildi`:'Saqlandi');after()}catch(e){}};
+  $('#t_x',m)?.addEventListener('click',async()=>{if(!(await confirmBox('Vazifani o‘chirasizmi?')))return;await api('delete_task',{id:t.id});m.remove();toast('O‘chirildi');after()});
+ },
+ // ---- HAQ VA QOIDALAR
+ async pay(v){
+  const [c]=await Promise.all([api('get_settings'),this.loadEmps()]);
+  const F=(id,l,val,hint='')=>`<label class="f">${l}<input class="inp" id="${id}" inputmode="decimal" value="${val??''}">${hint?`<span class="xs" style="font-weight:500">${hint}</span>`:''}</label>`;
+  v.innerHTML=`<div class="stack fadein">
+   <div class="card glow"><div class="sec-t"><h3 class="h3i">${ico('brief','g','sm')}Ish vaqti va to‘lov</h3></div>
+    <div class="g3" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+     <label class="f">Ish boshlanishi<input class="inp" id="p_ws" type="time" value="${c.work_start}"></label>
+     <label class="f">Ish tugashi<input class="inp" id="p_we" type="time" value="${c.work_end}"></label>
+     ${F('p_wd','Oyda ish kunlari (oylik uchun)',c.work_days_per_month)}
+     ${F('p_b','Savdo bonusi (%)',c.bonus_percent)}
+     ${F('p_l','Obed puli (kuniga, so‘m)',c.lunch_allowance)}
+    </div></div>
+   <div class="card"><div class="sec-t"><h3 class="h3i">${ico('gavel','a','sm')}Jarima va intizom qoidalari</h3></div>
+    <div class="g3" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+     ${F('p_g','Kechikish chegarasi (daqiqa)',c.late_grace_min,'Shuncha daqiqa kechiksa jarima')}
+     ${F('p_f','Kechikish jarimasi (so‘m)',c.late_fine)}
+     ${F('p_sd','Ketma-ket necha kun kechiksa',c.streak_days)}
+     ${F('p_sp','Ketma-ket uchun jarima (% oylikdan)',c.streak_percent)}
+     ${F('p_mp','Oylik jarima chegarasi (%)',c.max_penalty_percent,'Ketma-ket jarimalar oylikning shu foizidan oshmaydi')}
+     ${F('p_rc','Xayfsan: oyda necha marta kechiksa',c.reprimand_late_count)}
+     ${F('p_ta','Shartnoma bekor: necha xayfsandan keyin',c.termination_after)}
+    </div></div>
+   <div class="card"><div class="sec-t"><h3 class="h3i">${ico('star','g','sm')}Bonus va qo‘shimcha ish soati</h3></div>
+    <div class="g3" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+     ${F('p_em','Erta kelish (daqiqa oldin)',c.early_min)}
+     ${F('p_eb','Erta kelish bonusi (so‘m)',c.early_bonus)}
+     ${F('p_or','Qo‘shimcha soat haqi (so‘m/soat)',c.overtime_rate,'0 = xodimning soatlik stavkasi')}
+     ${F('p_om','Qo‘shimcha ish hisoblanadi (daqiqadan)',c.overtime_min,'Ish vaqtidan tashqari shuncha daqiqadan ko‘p ishlasa')}
+    </div><button class="btn pri" id="p_s" style="margin-top:16px">Barcha qoidalarni saqlash</button></div>
+   <div class="card"><div class="sec-t"><h3 class="h3i">${ico('shield','a','sm')}Intizom zinapoyasi</h3></div><div class="ladder" style="margin-top:14px">
+    <div class="st">${ico('alert','a')}<div><b>1. Kechikish</b><div class="xs mut">${c.late_grace_min}+ daqiqa kechiksa — ${som(c.late_fine)} jarima</div></div></div>
+    <div class="st">${ico('down','r')}<div><b>2. Ketma-ket kechikish</b><div class="xs mut">Ketma-ket ${c.streak_days} kun — oylikning ${c.streak_percent}% (jami ${c.max_penalty_percent}% gacha)</div></div></div>
+    <div class="st">${ico('shield','a')}<div><b>3. Xayfsan</b><div class="xs mut">Bir oyda ${c.reprimand_late_count} marta kechiksa — avtomatik xayfsan, xodimga va sizga xabar</div></div></div>
+    <div class="st">${ico('ban','r')}<div><b>4. Shartnomani bekor qilish</b><div class="xs mut">${c.termination_after} ta xayfsandan so‘ng — taklif chiqadi, yakuniy qarorni siz qabul qilasiz</div></div></div></div></div>
+   <div class="card"><div class="sec-t"><h3>Xodimlar stavkalari</h3><span class="xs mut">tahrirlash uchun bosing</span></div><div class="tbl"><table><thead><tr><th>Xodim</th><th>Turi</th><th>Stavka</th><th>Qo‘sh. soat</th><th>Bonus %</th></tr></thead><tbody>
+    ${this.emps.filter(e=>e.active).map(e=>`<tr data-ed="${e.id}" style="cursor:pointer"><td><div class="row"><div class="av" style="background:${e.color};width:30px;height:30px;border-radius:10px;font-size:11px">${esc(initials(e.name))}</div>${esc(e.name)}</div></td><td>${PAY[e.pay_type]}</td><td><b>${e.pay_type==='hourly'?som(e.hourly_rate)+'/soat':e.pay_type==='daily'?som(e.daily_rate)+'/kun':som(e.monthly_salary)+'/oy'}</b></td><td>${e.overtime_rate!=null?som(e.overtime_rate):c.overtime_rate?som(c.overtime_rate):'stavka'}/soat</td><td>${e.bonus_percent??c.bonus_percent}%</td></tr>`).join('')||'<tr><td colspan="5" class="empty">Xodimlar yo‘q</td></tr>'}
+   </tbody></table></div></div></div>`;
+  const n=id=>$('#'+id).value.replace(/\s/g,'');
+  $('#p_s').onclick=async()=>{try{await api('save_settings',{settings:{work_start:$('#p_ws').value,work_end:$('#p_we').value,work_days_per_month:n('p_wd'),bonus_percent:n('p_b'),lunch_allowance:n('p_l'),late_grace_min:n('p_g'),late_fine:n('p_f'),streak_days:n('p_sd'),streak_percent:n('p_sp'),max_penalty_percent:n('p_mp'),reprimand_late_count:n('p_rc'),termination_after:n('p_ta'),early_min:n('p_em'),early_bonus:n('p_eb'),overtime_rate:n('p_or'),overtime_min:n('p_om')}});toast('Qoidalar saqlandi');render()}catch(e){}};
+  $$('[data-ed]',v).forEach(r=>r.onclick=()=>this.empForm(this.emps.find(e=>e.id===r.dataset.ed)));
+ },
+ // ---- INTIZOM
+ async disc(v){
+  const d=await api('discipline');
+  const all=d.rows.flatMap(r=>r.recs.map(x=>({...x,emp:r.emp}))).filter(x=>x.status!=='cancelled');
+  const pend=all.filter(x=>x.kind==='termination'&&x.status==='pending');
+  v.innerHTML=`<div class="stack fadein">
+   ${pend.map(x=>`<div class="card" style="border-color:rgba(244,63,94,.5);background:rgba(244,63,94,.08)"><div class="row" style="gap:14px;flex-wrap:wrap">${ico('ban','r','lg')}<div class="grow"><b class="red">Shartnomani bekor qilish taklifi</b><div style="margin-top:4px"><b>${esc(x.emp.name)}</b> — ${esc(x.reason||'')}</div></div><div class="row"><button class="btn sm" data-dc="${x.id}" data-op="cancel">Kechirish</button><button class="btn sm dan" data-dc="${x.id}" data-op="confirm">Tasdiqlash — bekor qilish</button></div></div></div>`).join('')}
+   <div class="g4">
+    <div class="card kpi"><div class="ic">⏰</div><div class="lbl">Kechikishlar (oy)</div><div class="val amb">${d.rows.reduce((a,r)=>a+r.sum.lateCount,0)}</div></div>
+    <div class="card kpi"><div class="ic">🔻</div><div class="lbl">Jarimalar (oy)</div><div class="val red" data-count="${d.rows.reduce((a,r)=>a+r.sum.finesTotal,0)}">0</div></div>
+    <div class="card kpi"><div class="ic">⚠️</div><div class="lbl">Faol xayfsanlar</div><div class="val">${all.filter(x=>x.kind==='reprimand'&&x.status==='active').length}</div></div>
+    <div class="card kpi"><div class="ic">🌟</div><div class="lbl">Erta kelishlar</div><div class="val green">${d.rows.reduce((a,r)=>a+r.sum.earlyCount,0)}</div></div>
+   </div>
+   <div class="card"><div class="sec-t"><h3>${ymLabel(d.month)} — xodimlar intizomi</h3><button class="btn sm" id="arep">${I.plus} Xayfsan berish</button></div><div class="tbl"><table><thead><tr><th>Xodim</th><th>Kechikish</th><th>Daqiqa</th><th>Ketma-ket %</th><th>Jarima</th><th>Erta</th><th>Holat</th></tr></thead><tbody>
+    ${d.rows.map(r=>{const rp=r.recs.filter(x=>x.kind==='reprimand'&&x.status==='active').length;const tm=r.recs.find(x=>x.kind==='termination'&&x.status==='pending');const lv=r.sum.lateCount/Math.max(1,d.rules.reprimand_late_count);
+     return `<tr><td><div class="row"><div class="av" style="background:${r.emp.color};width:30px;height:30px;border-radius:10px;font-size:11px">${esc(initials(r.emp.name))}</div><b>${esc(r.emp.name)}</b></div></td><td><div class="row" style="gap:8px"><b class="${r.sum.lateCount?'amb':''}">${r.sum.lateCount}</b><div style="width:60px;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden"><div style="height:100%;width:${Math.min(100,lv*100)}%;background:${lv>=1?'var(--red)':lv>.6?'var(--amb)':'var(--g)'}"></div></div></div></td><td>${r.sum.lateMin}</td><td>${r.sum.streakPct?`<span class="red">${r.sum.streakPct}%</span>`:'—'}</td><td class="red">${fmt(r.sum.finesTotal)}</td><td class="green">${r.sum.earlyCount}</td>
+     <td>${tm?'<span class="tag abs">Bekor qilish taklifi</span>':rp?`<span class="tag warn">${rp} xayfsan</span>`:'<span class="tag in">Yaxshi</span>'}</td></tr>`}).join('')}
+   </tbody></table></div></div>
+   <div class="card"><div class="sec-t"><h3 class="h3i">${ico('shield','a','sm')}Xayfsanlar va qarorlar tarixi</h3></div><div class="list">${all.length?all.map(x=>`<div class="it">${ico(x.kind==='termination'?'ban':'alert',x.kind==='termination'?'r':'a','sm')}<div class="grow"><b>${esc(x.emp.name)}</b> — ${x.kind==='termination'?'Shartnomani bekor qilish':'Xayfsan'} <span class="tag ${x.status==='pending'?'warn':x.status==='confirmed'?'abs':'warn'}">${{active:'faol',pending:'kutilmoqda',confirmed:'tasdiqlangan'}[x.status]}</span><div class="xs mut" style="margin-top:3px">${dmy(tdate(new Date(x.created_at)))} • ${esc(x.reason||'')} ${x.auto?'(avtomatik)':'(rahbar)'}</div></div>${x.status==='active'?`<button class="btn sm" data-dc="${x.id}" data-op="cancel">Bekor qilish</button>`:''}</div>`).join(''):'<div class="empty">Xayfsanlar yo‘q 👏</div>'}</div></div>
+  </div>`;
+  $$('[data-dc]',v).forEach(b=>b.onclick=async()=>{const conf=b.dataset.op==='confirm';if(!(await confirmBox(conf?'Mehnat shartnomasini bekor qilasizmi? Xodim tizimdan chiqariladi (arxivga o‘tadi).':'Bekor qilasizmi?')))return;await api('discipline_action',{id:b.dataset.dc,op:b.dataset.op});toast('Bajarildi');S.info=await api('info');this.disc(v)});
+  $('#arep').onclick=async()=>{await this.loadEmps();const m=modal(`<h2 class="h3i">${ico('shield','a','sm')}Xayfsan e’lon qilish</h2><div class="stack"><label class="f">Xodim<select class="inp" id="r_e">${this.empOpts()}</select></label><label class="f">Asos<textarea class="inp" id="r_r" rows="3" placeholder="Xayfsan sababi"></textarea></label><button class="btn dan" id="r_s">E’lon qilish</button></div>`);$('#r_s',m).onclick=async()=>{try{await api('add_reprimand',{employee_id:$('#r_e',m).value,reason:$('#r_r',m).value});m.remove();toast('Xayfsan e’lon qilindi');this.disc(v)}catch(e){}}};
+  premiumIcons(v);countUp();
+ },
+ // ---- NIZOM
+ async rules(v){
+  const c=await api('get_settings');
+  v.innerHTML=`<div class="stack fadein">
+   <div class="card glow"><div class="sec-t"><h3 class="h3i">${ico('book','w','sm')}Kompaniya ichki nizomi</h3><span class="xs mut">xodimlar «Nizom» bo‘limida ko‘radi</span></div>
+    <textarea class="inp" id="rt" rows="22" style="margin-top:14px;line-height:1.7;font-size:14px">${esc(c.rules_text||'')}</textarea>
+    <div class="row" style="margin-top:12px;gap:8px"><button class="btn pri" id="rs">Nizomni saqlash</button><span class="xs mut">AI maslahatchi ham shu nizomni biladi</span></div></div>
+   <div class="card"><div class="sec-t"><h3 class="h3i">${ico('gavel','a','sm')}Avtomatik qoidalar</h3><a href="#" id="topay" class="xs green">tahrirlash →</a></div><div style="margin-top:14px">${rulesCards(c)}</div></div>
+  </div>`;
+  $('#rs').onclick=async()=>{try{await api('save_settings',{settings:{rules_text:$('#rt').value}});toast('Nizom saqlandi')}catch(e){}};
+  $('#topay').onclick=e=>{e.preventDefault();S.tab='pay';render()};
+ },
+ // ---- AI
+ async ai(v){
+  const c=await api('get_settings');
+  await aiView(v,'admin',c.has_ai);
+  this.aiMem();
+ },
+ async aiMem(){
+  const box=$('#aimem');if(!box)return;
+  const list=await api('ai_memory',{},true).catch(()=>[]);
+  const name=id=>this.emps.find(e=>e.id===id)?.name||'xodim';
+  box.innerHTML=`<div class="card"><div class="sec-t"><h3 class="h3i">${ico('brain','g','sm')}AI xotirasi va bilimlar bazasi</h3><span class="xs mut">${list.length} ta yozuv</span></div>
+   <p class="xs mut" style="margin:8px 0 12px;line-height:1.6">Bu yerga kompaniya haqida bilimlar qo‘shing (mahsulotlar, narxlar, ish tartibi, mijozlar bilan muomala...). <b>Umumiy</b> — xodimlarning AI si ham biladi, <b>Faqat rahbar</b> — faqat sizning AI ingiz. AI suhbat davomida muhim narsalarni o‘zi ham eslab qoladi.</p>
+   <textarea class="inp" id="memc" rows="2" placeholder="Masalan: Do‘konimizda eng ko‘p sotiladigan atir — ..."></textarea>
+   <div class="row" style="margin-top:8px;gap:8px"><select class="inp" id="mems" style="width:auto"><option value="global">Umumiy</option><option value="admin">Faqat rahbar</option></select><button class="btn pri sm" id="memadd">${I.plus} Qo‘shish</button></div>
+   <div class="list" style="margin-top:10px">${list.map(m=>`<div class="it">${ico(m.source==='ai'?'ai':'book',m.source==='ai'?'g':'w','sm')}<div class="grow"><div class="sm" style="line-height:1.5">${esc(m.content)}</div><div class="xs mut">${m.scope==='global'?'Umumiy':m.scope==='admin'?'Faqat rahbar':'Xodim: '+esc(name(m.employee_id))} • ${m.source==='ai'?'AI eslab qoldi':'Rahbar qo‘shdi'} • ${dmy(tdate(new Date(m.created_at)))}</div></div><button class="btn sm" data-md="${m.id}">${I.trash.replace('<svg','<svg width="16" height="16"')}</button></div>`).join('')||'<div class="empty">Xotira bo‘sh</div>'}</div></div>`;
+  $('#memadd').onclick=async()=>{try{await api('ai_memory_add',{content:$('#memc').value,scope:$('#mems').value});toast('Xotiraga qo‘shildi');this.aiMem()}catch(e){}};
+  $$('[data-md]',box).forEach(b=>b.onclick=async()=>{await api('ai_memory_delete',{id:b.dataset.md});this.aiMem()});
+ },
+});
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 boot();
