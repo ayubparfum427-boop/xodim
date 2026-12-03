@@ -601,18 +601,21 @@ const Admin={
   return list.map(a=>`<div class="it"><div class="ic">${ic(a.action)}</div><div class="grow"><div class="sm"><b>${esc(a.actor)}</b> — ${esc(a.action)}</div><div class="xs mut">${dmy(tdate(new Date(a.created_at)))} ${thm(a.created_at)}${a.details?' • '+esc(a.details):''}</div></div></div>`).join('')},
  // ---- STAFF
  async staff(v){
-  await this.loadEmps();if(!S._cfg)S._cfg=await api('get_settings',{},true).catch(()=>null);
-  const act=this.emps.filter(e=>e.active),arch=this.emps.filter(e=>!e.active);
+  await this.loadEmps();S._cfg=await api('get_settings',{},true).catch(()=>S._cfg);
+  const BR=S._cfg?.branches||[];S.staffBr=S.staffBr??'all';
+  const act=this.emps.filter(e=>e.active&&(S.staffBr==='all'||(S.staffBr==='none'?!e.branch_id:e.branch_id===S.staffBr))),arch=this.emps.filter(e=>!e.active);
   v.innerHTML=`<div class="stack fadein">
+   ${BR.length?`<div class="pill-row"><button class="pill ${S.staffBr==='all'?'on':''}" data-sb="all">Hammasi</button>${BR.map(b=>`<button class="pill ${S.staffBr===b.id?'on':''}" data-sb="${b.id}">🏬 ${esc(b.name)}</button>`).join('')}<button class="pill ${S.staffBr==='none'?'on':''}" data-sb="none">Filialsiz</button></div>`:''}
    <div class="row between"><div class="mut sm">${act.length} ta faol xodim</div><button class="btn pri" id="add">${I.plus} Xodim qo‘shish</button></div>
    <div class="g3" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">
     ${act.map(e=>`<div class="card tilt glow" style="cursor:pointer" data-ed="${e.id}"><div class="row"><div class="av" style="background:${e.color};width:48px;height:48px;border-radius:16px;font-size:17px">${avc(e)}</div><div class="grow"><b class="ell" style="display:block">${esc(e.name)}</b><div class="xs mut ell">${esc(e.position||'Xodim')} ${e.phone?'• '+esc(e.phone):''}</div></div></div>
-     <div class="row" style="margin-top:14px;flex-wrap:wrap;gap:6px"><span class="tag in">${PAY[e.pay_type]}</span><span class="tag">${e.pay_type==='hourly'?som(e.hourly_rate)+'/soat':e.pay_type==='daily'?som(e.daily_rate)+'/kun':som(e.monthly_salary)+'/oy'}</span>${e.bonus_percent!=null?`<span class="tag">${e.bonus_percent}% bonus</span>`:''}${e.work_start||e.work_end?`<span class="tag">🕘 ${e.work_start||'…'}–${e.work_end||'…'}</span>`:''}${e.has_pin?'':'<span class="tag warn">PIN yo‘q</span>'}</div>
+     <div class="row" style="margin-top:14px;flex-wrap:wrap;gap:6px">${e.role==='manager'?'<span class="tag warn">⭐ Filial rahbari</span>':''}${e.branch_id?`<span class="tag">🏬 ${esc(brName(e.branch_id))}</span>`:''}<span class="tag in">${PAY[e.pay_type]}</span><span class="tag">${e.pay_type==='hourly'?som(e.hourly_rate)+'/soat':e.pay_type==='daily'?som(e.daily_rate)+'/kun':som(e.monthly_salary)+'/oy'}</span>${e.bonus_percent!=null?`<span class="tag">${e.bonus_percent}% bonus</span>`:''}${e.work_start||e.work_end?`<span class="tag">🕘 ${e.work_start||'…'}–${e.work_end||'…'}</span>`:''}${e.has_pin?'':'<span class="tag warn">PIN yo‘q</span>'}</div>
      <div class="row" style="margin-top:12px;gap:8px"><button class="btn sm grow" data-st="${e.id}">📊 Statistika</button><button class="btn sm grow" data-ed2="${e.id}">✏️ Tahrirlash</button></div></div>`).join('')||'<div class="card empty">Hali xodim qo‘shilmagan</div>'}
    </div>
    ${arch.length?`<div class="card"><div class="sec-t"><h3>Arxiv</h3></div><div class="list">${arch.map(e=>`<div class="it"><div class="av" style="background:#333;color:#aaa">${avc(e)}</div><div class="grow">${esc(e.name)}</div><button class="btn sm" data-restore="${e.id}">Tiklash</button></div>`).join('')}</div></div>`:''}
   </div>`;
-  $('#add').onclick=()=>this.empForm();
+  $('#add').onclick=()=>this.empForm(S.staffBr!=='all'&&S.staffBr!=='none'?{branch_id:S.staffBr}:{});
+  $$('[data-sb]',v).forEach(b=>b.onclick=()=>{S.staffBr=b.dataset.sb;this.staff(v)});
   $$('[data-ed2],[data-ed]',v).forEach(b=>b.onclick=ev=>{ev.stopPropagation();if(ev.target.closest('[data-st]'))return;this.empForm(this.emps.find(e=>e.id===(b.dataset.ed2||b.dataset.ed)))});
   $$('[data-st]',v).forEach(b=>b.onclick=ev=>{ev.stopPropagation();S.statsEmp=b.dataset.st;S.tab='stats';render()});
   $$('[data-restore]',v).forEach(b=>b.onclick=async()=>{const e=this.emps.find(x=>x.id===b.dataset.restore);await api('save_employee',{employee:{...e,active:true}});toast('Tiklandi');render()});
@@ -624,6 +627,7 @@ const Admin={
    <div class="g2"><label class="f">Telefon<input class="inp" id="e_t" value="${esc(e.phone||'')}" inputmode="tel" placeholder="+998"></label><label class="f">${isNew?'PIN kod':'Yangi PIN (bo‘sh = o‘zgarmaydi)'}<input class="inp" id="e_pin" inputmode="numeric" maxlength="6" placeholder="4–6 raqam"></label></div>
    <div class="row" style="gap:14px;align-items:center"><div class="av" id="e_ph" style="width:64px;height:64px;border-radius:20px;font-size:22px;background:${e.color}">${avc(e)}</div><div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn sm" id="e_phb">📷 Rasm yuklash</button><button type="button" class="btn sm" id="e_phx">O‘chirish</button></div></div>
    <label class="f">Shaxsiy ish vaqti (bo‘sh qoldirsangiz — umumiy ${S._cfg?esc(S._cfg.work_start)+'–'+esc(S._cfg.work_end):''})<div class="g2"><input class="inp" type="time" id="e_ws" value="${e.work_start||''}"><input class="inp" type="time" id="e_we" value="${e.work_end||''}"></div><span class="xs" style="font-weight:500">Kechikish, erta kelish va qo‘shimcha soat shu vaqt bo‘yicha hisoblanadi</span></label>
+   ${(S._cfg?.branches||[]).length?`<label class="f">Filial<select class="inp" id="e_br"><option value="">— Filialsiz (asosiy do‘kon) —</option>${S._cfg.branches.map(b=>`<option value="${b.id}" ${e.branch_id===b.id?'selected':''}>${esc(b.name)}</option>`).join('')}</select></label>`:''}
    <label class="f">Rang<div class="row" style="gap:8px">${COLORS.map(c=>`<button type="button" data-c="${c}" style="width:32px;height:32px;border-radius:10px;border:2px solid ${c===e.color?'#fff':'transparent'};background:${c};cursor:pointer"></button>`).join('')}</div></label>
    <label class="f">Haq to‘lash turi<div class="seg" id="e_pt">${Object.entries(PAY).map(([k,t])=>`<button type="button" data-pt="${k}" class="${e.pay_type===k?'on':''}">${t}</button>`).join('')}</div></label>
    <div id="rates"></div>
@@ -637,7 +641,7 @@ const Admin={
   $$('[data-pt]',m).forEach(b=>b.onclick=()=>{pt=b.dataset.pt;$$('[data-pt]',m).forEach(x=>x.classList.toggle('on',x===b));rates()});
   $('#e_s',m).onclick=async()=>{const r=+($('#e_r',m).value.replace(/\D/g,''))||0;const pin=$('#e_pin',m).value.trim();
     if(isNew&&!pin)return toast('Xodim uchun PIN kiriting','err');
-    try{await api('save_employee',{employee:{id:e.id,name:$('#e_n',m).value,position:$('#e_p',m).value,phone:$('#e_t',m).value,color,pay_type:pt,hourly_rate:pt==='hourly'?r:e.hourly_rate,daily_rate:pt==='daily'?r:e.daily_rate,monthly_salary:pt==='monthly'?r:e.monthly_salary,bonus_percent:$('#e_b',m).value.trim(),overtime_rate:$('#e_ot',m).value.replace(/\D/g,''),work_start:$('#e_ws',m).value,work_end:$('#e_we',m).value,photo,pin:pin||undefined,active:true}});
+    try{await api('save_employee',{employee:{id:e.id,name:$('#e_n',m).value,position:$('#e_p',m).value,phone:$('#e_t',m).value,color,pay_type:pt,hourly_rate:pt==='hourly'?r:e.hourly_rate,daily_rate:pt==='daily'?r:e.daily_rate,monthly_salary:pt==='monthly'?r:e.monthly_salary,bonus_percent:$('#e_b',m).value.trim(),overtime_rate:$('#e_ot',m).value.replace(/\D/g,''),work_start:$('#e_ws',m).value,work_end:$('#e_we',m).value,photo,branch_id:$('#e_br',m)?$('#e_br',m).value:e.branch_id,pin:pin||undefined,active:true}});
       m.remove();toast(isNew?`Qo‘shildi. PIN: ${pin}`:'Saqlandi');S.info=await api('info');render()}catch(er){}};
   $('#e_d',m)?.addEventListener('click',async()=>{if(!(await confirmBox(`${esc(e.name)} ni o‘chirasizmi? (arxivga o‘tadi, tarix saqlanadi)`)))return;await api('delete_employee',{id:e.id});m.remove();toast('O‘chirildi');S.info=await api('info');render()});
  },
@@ -807,8 +811,8 @@ const Admin={
     <label class="f" style="margin-top:12px">Rahbar ismi<input class="inp" id="st_a" value="${esc(c.admin_name||'')}"></label>
     <button class="btn pri" id="st_s1" style="margin-top:14px">Saqlash</button></div>
 
-   <div class="card"><div class="sec-t"><h3>📍 Do‘kon lokatsiyasi — soxta davomatga qarshi</h3></div>
-    <div class="help" style="margin:12px 0">Do‘konda turib <b>«Hozirgi joyimni belgilash»</b> tugmasini bosing. Xodim «Ishga keldim» bosganda uning joylashuvi do‘kon bilan solishtiriladi va masofa rahbarga Telegramda yuboriladi.</div>
+   <div class="card"><div class="sec-t"><h3>📍 Asosiy do‘kon lokatsiyasi</h3></div>
+    <div class="help" style="margin:12px 0">Bu joy <b>filialga biriktirilmagan</b> xodimlar uchun. Filiallarning joyi <b>«Filiallar»</b> bo‘limida belgilanadi. Do‘konda turib <b>«Hozirgi joyimni belgilash»</b> tugmasini bosing. Xodim «Ishga keldim» bosganda uning joylashuvi do‘kon bilan solishtiriladi va masofa rahbarga Telegramda yuboriladi.</div>
     <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn wh" id="here">${I.pin.replace('<svg','<svg width="18" height="18"')} Hozirgi joyimni do‘kon deb belgilash</button>${c.shop_lat!=null?`<a class="btn sm" target="_blank" href="https://maps.google.com/?q=${c.shop_lat},${c.shop_lng}">🗺 Xaritada ko‘rish</a>`:''}</div>
     <div class="g3" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))"><label class="f">Kenglik (lat)<input class="inp" id="st_lat" value="${c.shop_lat??''}"></label><label class="f">Uzunlik (lng)<input class="inp" id="st_lng" value="${c.shop_lng??''}"></label><label class="f">Ruxsat radiusi (metr)<input class="inp" id="st_rad" inputmode="numeric" value="${c.shop_radius}"></label></div>
     <div class="list" style="margin-top:8px">
@@ -1064,7 +1068,7 @@ Object.assign(Emp,{
   const d=S.data;const newT=d.tasks.filter(t=>t.status==='new').length;
   const NAV=[['home','home','Bosh'],['sales','bag','Savdo'],['tasks','task','Vazifa'],['cal','cal','Kalendar'],['rep','file','Hisobot'],['bonus','gift','Bonus'],['ai','ai','AI'],['rules','book','Nizom'],['set','cog','Sozlama']];
   root.innerHTML=`<div class="app emp"><div class="top">
-    <div class="brand">${d.emp.photo?`<div class="logo" style="padding:0"><img src="${d.emp.photo}"></div>`:logoHTML('logo',d.cfg.logo,d.cfg.company_name)}<div style="min-width:0"><div class="nm">${esc(d.cfg.company_name)}</div><div class="sub">${esc(d.emp.name)} • ${esc(d.emp.position||'Xodim')}</div></div></div>
+    <div class="brand">${d.emp.photo?`<div class="logo" style="padding:0"><img src="${d.emp.photo}"></div>`:logoHTML('logo',d.cfg.logo,d.cfg.company_name)}<div style="min-width:0"><div class="nm">${esc(d.cfg.company_name)}</div><div class="sub">${esc(d.emp.name)} • ${d.cfg.is_manager?'⭐ Filial rahbari':esc(d.emp.position||'Xodim')}${d.cfg.branch_name?' • 🏬 '+esc(d.cfg.branch_name):''}</div></div></div>
     ${d.open?'<span class="tag in hide-m"><span class="dot live"></span>Ishda</span>':''}
     <button class="bell ${d.unread?'ring':''}" id="bell">${I.bell}${d.unread?`<span class="badge">${d.unread}</span>`:''}</button>
    </div><div class="wrap" id="view"></div>
@@ -1295,6 +1299,88 @@ Object.assign(Admin,{
   $$('[data-md]',box).forEach(b=>b.onclick=async()=>{await api('ai_memory_delete',{id:b.dataset.md});this.aiMem()});
  },
 });
+
+// =====================================================================
+// FILIALLAR
+// =====================================================================
+I.building=P('<path d="M3 21h18M5 21V7l7-4 7 4v14"/><path d="M9 21v-5h6v5M9 9h.01M15 9h.01M9 13h.01M15 13h.01"/>');
+EMO['🏬']=['building','g'];EMO['⭐']=['star','a'];
+function brName(id){return (S._cfg?.branches||[]).find(b=>b.id===id)?.name||'Filial'}
+NAV_A2.splice(2,0,['branches','building','Filiallar']);
+Object.assign(Admin,{
+ async branches(v){
+  const [d]=await Promise.all([api('branches'),this.loadEmps()]);
+  S._cfg=await api('get_settings',{},true).catch(()=>S._cfg);
+  const real=d.branches.filter(b=>!b.virtual);
+  const T=d.branches.reduce((a,b)=>{for(const k in b.stats)a[k]=(a[k]||0)+b.stats[k];return a},{});
+  v.innerHTML=`<div class="stack fadein">
+   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="mut sm">${real.length} ta filial • ${T.count||0} xodim</div><button class="btn pri" id="nb">${I.plus} Filial qo‘shish</button></div>
+   <div class="g4">
+    <div class="card kpi"><div class="ic">🟢</div><div class="lbl">Hozir ishda (jami)</div><div class="val">${T.inNow||0}<span class="mut" style="font-size:14px"> / ${T.count||0}</span></div></div>
+    <div class="card kpi"><div class="ic">❌</div><div class="lbl">Kelmagan</div><div class="val red">${T.absent||0}</div></div>
+    <div class="card kpi"><div class="ic">🛍</div><div class="lbl">Bugungi savdo</div><div class="val" data-count="${T.tSales||0}">0</div></div>
+    <div class="card kpi"><div class="ic">💵</div><div class="lbl">Oylik fond (jami)</div><div class="val green" data-count="${T.fund||0}">0</div></div>
+   </div>
+   ${real.length>1?`<div class="card"><div class="sec-t"><h3>Filiallar taqqoslash — ${ymLabel(d.month)}</h3></div><div class="chartbox" style="height:${Math.max(170,real.length*52)}px"><canvas id="cbr"></canvas></div></div>`:''}
+   <div class="g2" style="grid-template-columns:repeat(auto-fill,minmax(330px,1fr))">
+   ${d.branches.map(b=>{const st=b.stats;return `<div class="card ${b.virtual?'':'glow tilt'}">
+     <div class="row between" style="gap:10px"><div class="row" style="min-width:0">${ico('building',b.virtual?'k':'g')}<div style="min-width:0"><b class="ell" style="display:block;font-size:16px">${esc(b.name)}</b><div class="xs mut ell">${esc(b.address||'')}${b.work_start||b.work_end?` • 🕘 ${b.work_start||'…'}–${b.work_end||'…'}`:''}</div></div></div>
+      ${b.virtual?'':`<button class="btn sm" data-eb="${b.id}">✏️</button>`}</div>
+     ${b.virtual?'':`<div class="row" style="margin-top:12px;gap:10px">${b.manager?`<div class="av" style="background:${b.manager.color};width:34px;height:34px;border-radius:11px;font-size:12px">${avc(b.manager)}</div><div><div class="xs mut">Filial rahbari</div><b class="sm">${esc(b.manager.name)}</b> <span class="xs mut">• ${PAY[b.manager.pay_type]}: ${b.manager.pay_type==='monthly'?som(b.manager.monthly_salary)+'/oy':b.manager.pay_type==='daily'?som(b.manager.daily_rate)+'/kun':som(b.manager.hourly_rate)+'/soat'}${b.manager.work_start?` • ${b.manager.work_start}–${b.manager.work_end||''}`:''}</span></div>`:'<span class="tag warn">Rahbar tayinlanmagan</span>'}</div>`}
+     <div class="g3" style="margin-top:14px;gap:8px">
+      <div class="mini"><div class="xs mut">Ishda</div><b class="green">${st.inNow}/${st.count}</b></div>
+      <div class="mini"><div class="xs mut">Kelmagan</div><b class="${st.absent?'red':''}">${st.absent}</b></div>
+      <div class="mini"><div class="xs mut">Kechikish (oy)</div><b class="${st.lates?'amb':''}">${st.lates}</b></div>
+      <div class="mini"><div class="xs mut">Bugun savdo</div><b>${fmt(st.tSales)}</b></div>
+      <div class="mini"><div class="xs mut">Oy savdo</div><b>${fmt(st.mSales)}</b></div>
+      <div class="mini"><div class="xs mut">Ish haqi fondi</div><b class="green">${fmt(st.fund)}</b></div>
+     </div>
+     ${st.sus?`<div class="xs red" style="margin-top:10px">⚠️ Bugun ${st.sus} ta shubhali davomat (do‘kondan uzoqda)</div>`:''}
+     <div class="list" style="margin-top:10px">${b.staff.map(x=>`<div class="it" style="padding:8px 0;cursor:pointer" data-se="${x.emp.id}"><div class="av" style="background:${x.emp.color};width:30px;height:30px;border-radius:10px;font-size:11px">${avc(x.emp)}</div><div class="grow"><span class="sm"><b>${esc(x.emp.name)}</b>${x.emp.role==='manager'?' ⭐':''}</span><div class="xs mut">${x.first?`${thm(x.first)} da keldi${x.late?` • <span class="amb">${x.late}d kech</span>`:''}${x.start_ok===false?' • <span class="red">joyidan uzoqda</span>':''}`:'bugun kelmagan'}</div></div>${x.status==='in'?'<span class="tag in"><span class="dot live"></span>Ishda</span>':x.status==='out'?'<span class="tag out">Ketdi</span>':'<span class="tag abs">Yo‘q</span>'}</div>`).join('')||'<div class="xs mut">Xodim biriktirilmagan</div>'}</div>
+     <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">${b.lat!=null?`<a class="btn sm" target="_blank" href="https://maps.google.com/?q=${b.lat},${b.lng}">📍 Xaritada</a>`:`<span class="tag warn">📍 Joyi belgilanmagan</span>`}${b.virtual?'':`<button class="btn sm" data-bs="${b.id}">👥 Xodimlar</button>`}</div>
+    </div>`}).join('')||'<div class="card empty">Hali filial yo‘q</div>'}
+   </div></div>`;
+  $('#nb').onclick=()=>this.branchForm({},()=>this.branches(v));
+  $$('[data-eb]',v).forEach(x=>x.onclick=()=>this.branchForm(real.find(b=>b.id===x.dataset.eb),()=>this.branches(v)));
+  $$('[data-bs]',v).forEach(x=>x.onclick=()=>{S.staffBr=x.dataset.bs;S.tab='staff';render()});
+  $$('[data-se]',v).forEach(x=>x.onclick=()=>{S.statsEmp=x.dataset.se;S.tab='stats';render()});
+  if(real.length>1)mkChart('cbr',{type:'bar',data:{labels:real.map(b=>b.name),datasets:[{label:'Oy savdo',data:real.map(b=>b.stats.mSales),backgroundColor:'rgba(52,211,153,.75)',borderRadius:8},{label:'Ish haqi fondi',data:real.map(b=>Math.round(b.stats.fund)),backgroundColor:'rgba(255,255,255,.75)',borderRadius:8}]},options:chartOpts({indexAxis:'y',plugins:{legend:{display:true,labels:{boxWidth:10}}},scales:{x:{beginAtZero:true,ticks:{callback:v=>v>=1e6?(v/1e6)+'M':v>=1e3?(v/1e3)+'k':v}},y:{grid:{display:false}}}})});
+  tilt();countUp();premiumIcons(v);
+ },
+ branchForm(b,after){
+  const isNew=!b.id;const act=this.emps.filter(e=>e.active);
+  const mg=act.find(e=>e.id===b.manager_id)||{};
+  const inBr=new Set(act.filter(e=>e.branch_id&&e.branch_id===b.id).map(e=>e.id));
+  const m=modal(`<h2 class="h3i">${ico('building','g','sm')}${isNew?'Yangi filial':'Filialni tahrirlash'}</h2><div class="stack">
+   <div class="g2"><label class="f">Filial nomi<input class="inp" id="b_n" value="${esc(b.name||'')}" placeholder="Masalan: Chilonzor filiali"></label><label class="f">Telefon<input class="inp" id="b_t" value="${esc(b.phone||'')}" inputmode="tel"></label></div>
+   <label class="f">Manzil<input class="inp" id="b_a" value="${esc(b.address||'')}" placeholder="Ko‘cha, uy"></label>
+   <label class="f">Filial ish vaqti (bo‘sh = umumiy)<div class="g2"><input class="inp" type="time" id="b_ws" value="${b.work_start||''}"><input class="inp" type="time" id="b_we" value="${b.work_end||''}"></div></label>
+   <div class="pbox"><div class="ph">${ico('pin','g','sm')}<span>DO‘KON JOYLASHUVI</span></div>
+    <button type="button" class="btn wh full" id="b_here">${I.pin.replace('<svg','<svg width="18" height="18"')} Hozirgi joyimni shu filial deb belgilash</button>
+    <div class="g3" style="margin-top:10px"><label class="f">Kenglik<input class="inp" id="b_lat" value="${b.lat??''}"></label><label class="f">Uzunlik<input class="inp" id="b_lng" value="${b.lng??''}"></label><label class="f">Radius (m)<input class="inp" id="b_r" inputmode="numeric" value="${b.radius||150}"></label></div>
+    <div class="xs mut" style="margin-top:6px">Shu filial xodimlari «Ishga keldim» bosganda joylashuvi shu nuqta bilan solishtiriladi.</div></div>
+   <div class="pbox"><div class="ph">${ico('star','a','sm')}<span>FILIAL RAHBARI</span></div>
+    <label class="f">Rahbar tayinlash<select class="inp" id="b_m"><option value="">— tayinlanmagan —</option>${act.map(e=>`<option value="${e.id}" ${b.manager_id===e.id?'selected':''}>${esc(e.name)}${e.branch_id&&e.branch_id!==b.id?' ('+esc(brName(e.branch_id))+')':''}</option>`).join('')}</select></label>
+    <div id="b_mf" style="margin-top:10px"></div></div>
+   <label class="f">Filial xodimlari (bosib tanlang)<div class="pill-row" style="flex-wrap:wrap">${act.map(e=>`<button type="button" class="pill ${inBr.has(e.id)?'on':''}" data-be="${e.id}">${esc(e.name)}${e.branch_id&&e.branch_id!==b.id?' • '+esc(brName(e.branch_id)):''}</button>`).join('')||'<span class="xs mut">Avval xodim qo‘shing</span>'}</div></label>
+   <div class="row"><button class="btn pri grow" id="b_s">Saqlash</button>${isNew?'':'<button class="btn dan" id="b_x">O‘chirish</button>'}</div></div>`,true);
+  const mf=()=>{const id=$('#b_m',m).value;const e=act.find(x=>x.id===id);if(!e){$('#b_mf',m).innerHTML='<div class="xs mut">Rahbar tanlansa, uning maoshi va ish vaqtini shu yerda belgilaysiz.</div>';return}
+   const pt=e.pay_type||'monthly',rate=pt==='monthly'?e.monthly_salary:pt==='daily'?e.daily_rate:e.hourly_rate;
+   $('#b_mf',m).innerHTML=`<div class="g2"><label class="f">Maosh turi<select class="inp" id="m_pt">${Object.entries(PAY).map(([k,t])=>`<option value="${k}" ${pt===k?'selected':''}>${t}</option>`).join('')}</select></label><label class="f">Stavka / oylik (so‘m)<input class="inp" id="m_r" inputmode="numeric" value="${rate||''}"></label></div>
+    <label class="f" style="margin-top:10px">Rahbarning ish vaqti<div class="g2"><input class="inp" type="time" id="m_ws" value="${e.work_start||''}"><input class="inp" type="time" id="m_we" value="${e.work_end||''}"></div></label>`;
+   const pb=$(`[data-be="${id}"]`,m);if(pb&&!pb.classList.contains('on'))pb.classList.add('on')};
+  $('#b_m',m).onchange=mf;mf();
+  $$('[data-be]',m).forEach(x=>x.onclick=()=>x.classList.toggle('on'));
+  $('#b_here',m).onclick=async()=>{toast('📍 Joylashuv aniqlanmoqda...');const l=await getLoc();if(!l)return toast('Joylashuvni aniqlab bo‘lmadi','err');$('#b_lat',m).value=l.lat.toFixed(6);$('#b_lng',m).value=l.lng.toFixed(6);toast(`Aniqlandi (±${l.acc} m)`)};
+  $('#b_s',m).onclick=async()=>{const mid=$('#b_m',m).value;try{
+    await api('save_branch',{branch:{id:b.id,name:$('#b_n',m).value,phone:$('#b_t',m).value,address:$('#b_a',m).value,work_start:$('#b_ws',m).value,work_end:$('#b_we',m).value,lat:$('#b_lat',m).value.trim(),lng:$('#b_lng',m).value.trim(),radius:$('#b_r',m).value,manager_id:mid||null,
+     manager:mid?{pay_type:$('#m_pt',m).value,rate:$('#m_r',m).value.replace(/\D/g,''),work_start:$('#m_ws',m).value,work_end:$('#m_we',m).value}:null,
+     employee_ids:$$('[data-be].on',m).map(x=>x.dataset.be)}});
+    m.remove();toast(isNew?'🏬 Filial qo‘shildi':'Saqlandi');S.info=await api('info',{},true).catch(()=>S.info);after()}catch(e){}};
+  $('#b_x',m)?.addEventListener('click',async()=>{if(!(await confirmBox(`«${esc(b.name)}» filialini o‘chirasizmi? Xodimlari o‘chirilmaydi — «filialsiz» bo‘lib qoladi.`)))return;await api('delete_branch',{id:b.id});m.remove();toast('Filial o‘chirildi');after()});
+ },
+});
+const css5=document.createElement('style');css5.textContent=`a.btn{color:inherit;text-decoration:none}.mini{background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:12px;padding:9px 10px}.mini b{font-size:14px}`;document.head.appendChild(css5);
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 boot();

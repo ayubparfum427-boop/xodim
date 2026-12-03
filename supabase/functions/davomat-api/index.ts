@@ -43,7 +43,12 @@ async function q<T = any>(p: PromiseLike<{ data: any; error: any }>): Promise<T>
 }
 
 async function settings() {
-  return await q(db.from("dv_settings").select("*").eq("id", 1).single());
+  const [s, branches] = await Promise.all([
+    q<any>(db.from("dv_settings").select("*").eq("id", 1).single()),
+    q<any[]>(db.from("dv_branches").select("*").order("name")),
+  ]);
+  s.branches = branches;
+  return s;
 }
 
 // javobni kutmasdan fonda bajariladigan ishlar (Telegram, jurnal)
@@ -79,7 +84,18 @@ function lateMinutes(s: any, start: Date) {
 }
 
 // har bir xodimning shaxsiy ish vaqti (bo'sh bo'lsa — umumiy)
-const effS = (s: any, e: any) => (e && (e.work_start || e.work_end)) ? { ...s, work_start: e.work_start || s.work_start, work_end: e.work_end || s.work_end } : s;
+// ish vaqti va do'kon joyi: xodim > filial > umumiy
+const brOf = (s: any, e: any) => (e && e.branch_id && s.branches) ? s.branches.find((b: any) => b.id === e.branch_id) || null : null;
+const effS = (s: any, e: any) => {
+  const b = brOf(s, e);
+  if (!b && !(e && (e.work_start || e.work_end))) return s;
+  return {
+    ...s,
+    work_start: e?.work_start || b?.work_start || s.work_start, work_end: e?.work_end || b?.work_end || s.work_end,
+    shop_lat: b && b.lat != null ? b.lat : s.shop_lat, shop_lng: b && b.lat != null ? b.lng : s.shop_lng,
+    shop_radius: b && b.lat != null ? b.radius : s.shop_radius, branch_name: b?.name || null,
+  };
+};
 const HM = (v: any) => (v && /^\d{1,2}:\d{2}$/.test(String(v)) ? String(v).padStart(5, "0") : null);
 
 // ---------- payroll ----------
@@ -246,7 +262,8 @@ async function buildDailyReport(s: any, date: string) {
     const first = sh[0], lastS = sh[sh.length - 1];
     const out = lastS.end_at ? thm(lastS.end_at) : "hali ishda";
     const loc = first.start_ok === false ? ` ⚠️ (${fmt(first.start_dist)} m uzoqda)` : first.start_ok ? " ✅" : "";
-    text += `👤 <b>${esc(e.name)}</b>${loc}\n🕘 ${thm(first.start_at)} → ${out} (${dur(sm.hours * 3600e3)})` +
+    const bn = brOf(s, e)?.name;
+    text += `👤 <b>${esc(e.name)}</b>${bn ? ` • ${esc(bn)}` : ""}${loc}\n🕘 ${thm(first.start_at)} → ${out} (${dur(sm.hours * 3600e3)})` +
       (first.late_min > 0 ? `\n⏰ ${first.late_min} daq kechikdi` : "") +
       `\n💰 Savdo: ${fmt(sm.salesSum)} so'm | Bonus: ${fmt(sm.salesBonus)}` +
       (sm.bonusTotal - sm.salesBonus ? `\n🎁 Qo'shimcha bonus: ${fmt(sm.bonusTotal - sm.salesBonus)}` : "") +
@@ -324,8 +341,8 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
       emp: publicEmp(emp),
       cfg: {
         company_name: s.company_name, logo: s.logo, bonus_percent: Number(pct), lunch_allowance: Number(s.lunch_allowance),
-        work_start: effS(s, emp).work_start, work_end: effS(s, emp).work_end, own_schedule: !!(emp.work_start || emp.work_end), require_location: s.require_location, shop_set: s.shop_lat != null,
-        shop_radius: s.shop_radius, late_fine: Number(s.late_fine), work_days_per_month: s.work_days_per_month,
+        work_start: effS(s, emp).work_start, work_end: effS(s, emp).work_end, own_schedule: !!(emp.work_start || emp.work_end), branch_name: brOf(s, emp)?.name || null, is_manager: emp.role === "manager", require_location: s.require_location, shop_set: effS(s, emp).shop_lat != null,
+        shop_radius: effS(s, emp).shop_radius, late_fine: Number(s.late_fine), work_days_per_month: s.work_days_per_month,
       },
       open, today_sum: todaySum, month_sum: monthSum, shifts, sales, adjs,
       today_sale: tSa[0] || null,
@@ -365,7 +382,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     const alreadyToday = await q<any[]>(db.from("dv_shifts").select("id").eq("employee_id", emp.id).eq("work_date", tdate(now)));
     const firstToday = alreadyToday.length <= 1;
     bg((async () => {
-    await tgMsg(s, `🟢 <b>${esc(emp.name)}</b> ishga keldi\n🕘 ${thm(now)} • ${dmy(tdate(now))}` +
+    await tgMsg(s, `🟢 <b>${esc(emp.name)}</b> ishga keldi${s.branch_name ? `\n🏬 ${esc(s.branch_name)}` : ""}\n🕘 ${thm(now)} • ${dmy(tdate(now))}` +
       (firstToday && isLate ? `\n⏰ ${late} daqiqa kechikdi — jarima ${fmt(s.late_fine)} so'm` : "") +
       (firstToday && isEarly ? `\n🌟 ${earlyMin} daqiqa erta keldi — bonus ${fmt(s.early_bonus)} so'm` : "") + `\n${locLine}`);
     if (hasLoc) await tg(s, "sendLocation", { latitude: lat, longitude: lng });
@@ -377,7 +394,8 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     })());
     return { shift: sh, dist, ok, late: firstToday && isLate ? late : 0, early: firstToday && isEarly ? earlyMin : 0 };
   },
-  async checkout({ body, s, emp }) {
+  async checkout({ body, s: s0, emp }) {
+    const s = effS(s0, emp);
     const open = await q<any>(db.from("dv_shifts").select("*").eq("employee_id", emp.id).is("end_at", null).order("start_at", { ascending: false }).limit(1).maybeSingle());
     if (!open) fail("Siz hozir ishda emassiz");
     const lat = Number(body.lat), lng = Number(body.lng);
@@ -391,7 +409,7 @@ const empActions: Record<string, (c: Ctx) => Promise<any>> = {
     const { shifts, sales, adjs } = await rangeData(today, today, emp.id);
     const sm = summarize(emp, s, shifts, sales, adjs);
     await log(emp.id, emp.name, "Ishdan ketdi", `${thm(now)} • ${dur(ms)}`);
-    bg(tgMsg(s, `🔴 <b>${esc(emp.name)}</b> ishdan ketdi\n🕘 ${thm(open.start_at)} → ${thm(now)} (${dur(ms)})${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}\n💵 Bugungi ish haqi: <b>${fmt(sm.total)} so'm</b>`));
+    bg(tgMsg(s, `🔴 <b>${esc(emp.name)}</b> ishdan ketdi${s.branch_name ? ` (${esc(s.branch_name)})` : ""}\n🕘 ${thm(open.start_at)} → ${thm(now)} (${dur(ms)})${dist != null ? `\n${ok ? "✅" : "⚠️"} Masofa: ${fmt(dist)} m` : ""}\n💵 Bugungi ish haqi: <b>${fmt(sm.total)} so'm</b>`));
     return { worked_ms: ms, today_sum: sm };
   },
   async save_sale({ body, s, emp }) {
@@ -513,6 +531,7 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
       bonus_percent: e.bonus_percent === "" || e.bonus_percent == null ? null : Number(e.bonus_percent),
       overtime_rate: e.overtime_rate === "" || e.overtime_rate == null ? null : Number(e.overtime_rate),
       work_start: HM(e.work_start), work_end: HM(e.work_end),
+      branch_id: e.branch_id || null,
       active: e.active !== false,
     };
     if (e.photo !== undefined) { if (e.photo && e.photo.length > 200000) fail("Rasm juda katta"); row.photo = e.photo || null; }
@@ -602,6 +621,74 @@ const adminActions: Record<string, (c: Ctx) => Promise<any>> = {
     return await q(qq);
   },
   async get_settings({ s }) { return cfgOut(s); },
+  // ---- filiallar
+  async branches({ s }) {
+    const mr = monthRange(), today = tdate();
+    const emps = await q<any[]>(db.from("dv_employees").select("*").eq("active", true).order("name"));
+    const { shifts, sales, adjs } = await rangeData(mr.from, mr.to);
+    const nm = nowMin();
+    const groups = [...s.branches, { id: null, name: "Filialsiz (asosiy do'kon)", virtual: true, lat: s.shop_lat, lng: s.shop_lng, radius: s.shop_radius }];
+    const out = groups.map((b: any) => {
+      const be = emps.filter((e) => (e.branch_id || null) === b.id);
+      let mSales = 0, tSales = 0, fund = 0, lates = 0, fines = 0, inNow = 0, absent = 0, came = 0, sus = 0;
+      const staff = be.map((e) => {
+        const sh = shifts.filter((x) => x.employee_id === e.id), sa = sales.filter((x) => x.employee_id === e.id), ad = adjs.filter((x) => x.employee_id === e.id);
+        const tsh = sh.filter((x) => x.work_date === today);
+        const sm = summarize(e, s, sh, sa, ad);
+        const tS = sa.filter((x) => x.sale_date === today).reduce((a, x) => a + Number(x.amount), 0);
+        mSales += sm.salesSum; tSales += tS; fund += sm.total; lates += sm.lateCount; fines += sm.finesTotal;
+        const st = tsh.some((x) => !x.end_at) ? "in" : tsh.length ? "out" : "absent";
+        if (st === "in") inNow++;
+        if (tsh.length) came++;
+        if (!tsh.length && nm > toMin(effS(s, e).work_start) + 15) absent++;
+        if (tsh.some((x) => x.start_ok === false)) sus++;
+        return { emp: publicEmp(e), status: st, first: tsh[0]?.start_at || null, late: tsh[0]?.late_min || 0, start_ok: tsh[0]?.start_ok ?? null, today_sales: tS, month_total: sm.total };
+      });
+      if (b.virtual && !be.length) return null;
+      return { ...b, staff, stats: { count: be.length, inNow, came, absent, sus, tSales, mSales, fund, lates, fines }, manager: be.find((e) => e.id === b.manager_id) ? publicEmp(be.find((e) => e.id === b.manager_id)) : null };
+    }).filter(Boolean);
+    return { today, month: mr.ym, branches: out };
+  },
+  async save_branch({ body, s }) {
+    const b = body.branch || {};
+    if (!String(b.name || "").trim()) fail("Filial nomini kiriting");
+    const row: any = {
+      name: String(b.name).trim(), address: b.address || null, phone: b.phone || null, color: b.color || "#10b981",
+      work_start: HM(b.work_start), work_end: HM(b.work_end),
+      lat: b.lat === "" || b.lat == null ? null : Number(b.lat), lng: b.lng === "" || b.lng == null ? null : Number(b.lng),
+      radius: Number(b.radius) || 150, manager_id: b.manager_id || null,
+    };
+    let id = b.id;
+    if (id) await q(db.from("dv_branches").update(row).eq("id", id));
+    else id = (await q<any>(db.from("dv_branches").insert(row).select().single())).id;
+    // eski rahbar(lar)ni oddiy xodimga qaytarish, yangisini tayinlash
+    await q(db.from("dv_employees").update({ role: "employee" }).eq("branch_id", id).eq("role", "manager").neq("id", row.manager_id || "00000000-0000-0000-0000-000000000000"));
+    if (row.manager_id) {
+      const m = b.manager || {};
+      const upd: any = { role: "manager", branch_id: id };
+      if (m.pay_type && ["hourly", "daily", "monthly"].includes(m.pay_type)) upd.pay_type = m.pay_type;
+      if (m.rate !== undefined && m.rate !== "") {
+        const r = Number(m.rate) || 0;
+        if ((m.pay_type || "monthly") === "monthly") upd.monthly_salary = r; else if (m.pay_type === "daily") upd.daily_rate = r; else upd.hourly_rate = r;
+      }
+      if (m.work_start !== undefined) upd.work_start = HM(m.work_start);
+      if (m.work_end !== undefined) upd.work_end = HM(m.work_end);
+      await q(db.from("dv_employees").update(upd).eq("id", row.manager_id));
+    }
+    if (Array.isArray(b.employee_ids)) {
+      await q(db.from("dv_employees").update({ branch_id: null }).eq("branch_id", id).not("id", "in", `(${[...b.employee_ids, row.manager_id].filter(Boolean).join(",") || "00000000-0000-0000-0000-000000000000"})`));
+      if (b.employee_ids.length) await q(db.from("dv_employees").update({ branch_id: id }).in("id", b.employee_ids));
+    }
+    await log(row.manager_id, s.admin_name || "Rahbar", b.id ? "Filial tahrirlandi" : "Yangi filial qo'shildi", row.name);
+    return { ok: true, id };
+  },
+  async delete_branch({ body, s }) {
+    const b = await q<any>(db.from("dv_branches").select("*").eq("id", body.id).single());
+    await q(db.from("dv_employees").update({ role: "employee" }).eq("branch_id", body.id).eq("role", "manager"));
+    await q(db.from("dv_branches").delete().eq("id", body.id));
+    await log(null, s.admin_name || "Rahbar", "Filial o'chirildi", b.name);
+    return { ok: true };
+  },
   // ---- vazifalar
   async tasks() {
     return await q(db.from("dv_tasks").select("*").order("created_at", { ascending: false }).limit(300));
@@ -860,6 +947,14 @@ function localAdmin(s: any, D: any, msg: string) {
   const has = (...w: string[]) => w.some((x) => m.includes(x));
   const p = findEmp(D, m);
   if (p && !has("hamma", "barcha")) return empCard(p, s) + (p.sm.fineItems.length && has("jarima") ? "\n\nJarimalar:\n" + p.sm.fineItems.map(fineLine).join("\n") : "");
+  if (has("filial", "do'konlar", "bo'lim")) {
+    const groups: Record<string, any[]> = {};
+    for (const x of P) { const k = brOf(s, x.e)?.name || "Asosiy do'kon"; (groups[k] = groups[k] || []).push(x); }
+    return `**Filiallar bo'yicha — ${ymUz(D.ym)}:**\n${Object.entries(groups).map(([k, arr]) => {
+      const mgr = arr.find((x: any) => x.e.role === "manager");
+      return `\n🏬 **${k}**${mgr ? ` (rahbar: ${mgr.e.name})` : ""}\n• Xodimlar: ${arr.length}, hozir ishda: ${arr.filter((x: any) => x.tsh.some((y: any) => !y.end_at)).length}, bugun kelmagan: ${arr.filter((x: any) => !x.tsh.length).length}\n• Savdo: bugun ${sm2(arr.reduce((a: number, x: any) => a + x.tsm.salesSum, 0))}, oy ${sm2(arr.reduce((a: number, x: any) => a + x.sm.salesSum, 0))}\n• Kechikishlar: ${arr.reduce((a: number, x: any) => a + x.sm.lateCount, 0)}, ish haqi fondi: ${sm2(arr.reduce((a: number, x: any) => a + x.sm.total, 0))}`;
+    }).join("\n")}`;
+  }
   if (has("kechik")) {
     const r = [...P].filter((x: any) => x.sm.lateCount).sort((a: any, b: any) => b.sm.lateCount - a.sm.lateCount);
     return r.length ? `**Bu oy kechikishlar:**\n${r.map((x: any, i: number) => `${i + 1}. ${x.e.name} — ${x.sm.lateCount} marta, jami ${x.sm.lateMin} daqiqa, jarima ${sm2(x.sm.finesTotal)}`).join("\n")}\n\nXayfsan chegarasi: oyiga ${s.reprimand_late_count} marta.` : "Bu oy hech kim kechikmagan 👏";
@@ -947,7 +1042,7 @@ async function aiContext(s: any, role: string, emp: any) {
       const sh = shifts.filter((x) => x.employee_id === e.id);
       const tsh = sh.filter((x) => x.work_date === today);
       return {
-        ism: e.name, lavozim: e.position, faol: e.active, ish_vaqti: `${effS(s, e).work_start}-${effS(s, e).work_end}`, tolov_turi: e.pay_type, soatlik: Number(e.hourly_rate), kunlik: Number(e.daily_rate), oylik: Number(e.monthly_salary),
+        ism: e.name, lavozim: e.position, filial: brOf(s, e)?.name || "asosiy", filial_rahbari: e.role === "manager", faol: e.active, ish_vaqti: `${effS(s, e).work_start}-${effS(s, e).work_end}`, tolov_turi: e.pay_type, soatlik: Number(e.hourly_rate), kunlik: Number(e.daily_rate), oylik: Number(e.monthly_salary),
         bugun: tsh.length ? tsh.map((x) => `${thm(x.start_at)}-${x.end_at ? thm(x.end_at) : "hozir ishda"}${x.start_ok === false ? ` (do'kondan ${x.start_dist} m uzoqda!)` : ""}`).join(", ") : "kelmagan",
         oy: compactSum(summarize(e, s, sh, sales.filter((x) => x.employee_id === e.id), adjs.filter((x) => x.employee_id === e.id))),
         vazifalar: tasks.filter((t) => t.employee_id === e.id).map((t) => `[${t.status}] ${t.title}${t.due_at ? " muddat " + tdate(new Date(t.due_at)) : ""}`),
